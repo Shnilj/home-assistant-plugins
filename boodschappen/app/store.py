@@ -141,6 +141,16 @@ class Store:
         if raw is not None:
             write_json(os.path.join(self.raw_dir, "%s.json" % slugify(receipt["id"], "x")), raw)
 
+    def save_image(self, receipt_id, data, media_type):
+        ext = {"image/png": "png", "image/webp": "webp", "image/gif": "gif",
+               "application/pdf": "pdf"}.get((media_type or "").split(";")[0], "jpg")
+        folder = os.path.join(self.receipts_dir, "images")
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, "%s.%s" % (slugify(receipt_id, "x"), ext))
+        with open(path, "wb") as handle:
+            handle.write(data)
+        return path
+
     def receipts(self):
         """All receipts, oldest first."""
         out = []

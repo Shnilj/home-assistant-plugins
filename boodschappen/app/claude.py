@@ -8,6 +8,7 @@ which one a line satisfies), and answers with JSON.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import re
@@ -38,8 +39,49 @@ For every receipt line, answer with one object:
 Answer with only a JSON array, no other text."""
 
 
+READ_PROMPT = """This is a supermarket receipt (a photo, screenshot or PDF), most likely Belgian or Dutch.
+
+Copy out the purchased articles exactly as printed. Answer with only one JSON object:
+
+{
+  "store": "chain name, e.g. Lidl, Albert Heijn, Colruyt, Delhaize",
+  "store_name": "chain plus location as printed, e.g. Lidl Oostkamp",
+  "date": "YYYY-MM-DDTHH:MM:SS of the purchase (from the till line, not a card slip)",
+  "total": 46.96,
+  "lines": [
+    {"raw": "SKYR YOGHURT", "quantity": 3, "unit": "st", "unit_price": 1.79, "amount": 5.37, "discount": 0.81}
+  ]
+}
+
+Rules:
+- One entry per article line, in printed order. "raw" is the article text exactly as printed, without prices or the VAT letter.
+- "quantity": the count, or the weight in kg for weighed goods (then "unit" is "kg", else "st"). "unit_price" per piece or per kg. "amount" is the printed line amount before discounts.
+- A discount line (Lidl Plus, KORTING, Bonus, a negative amount) is not an article: add its amount, as a positive number, to "discount" of the article above it.
+- Leave out everything that is not an article: totals, payment and card slips, meal vouchers, VAT tables, savings summaries, coupons, points, deposits returned.
+- Numbers use a decimal point. "total" is the amount to pay (Te betalen / Totaal), before payment methods.
+- If something is unreadable, give your best reading rather than skipping the line."""
+
+MEDIA_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}
+MAX_BYTES = 5 * 1024 * 1024
+
+
 class ClaudeError(RuntimeError):
     pass
+
+
+def _json_object(text):
+    match = re.search(r"\{.*\}", text or "", re.S)
+    if not match:
+        raise ClaudeError("Claude gaf geen JSON terug.")
+    try:
+        return json.loads(match.group(0))
+    except ValueError as err:
+        raise ClaudeError("Claude gaf ongeldige JSON terug: %s" % err) from err
+
+
+def _number(value):
+    from .receipts import amount
+    return amount(value)
 
 
 def _bullets(values):
@@ -68,16 +110,7 @@ class Claude:
     def configured(self):
         return bool(self.api_key)
 
-    def map_lines(self, lines, products, open_items, store="Lidl"):
-        """[{line, product, list_entry, confidence}] for ``lines``."""
-        if not lines:
-            return []
-        prompt = PROMPT.format(
-            products=_bullets(sorted(products)),
-            open_items=_bullets(open_items),
-            store=store,
-            lines=_bullets(lines),
-        )
+    def _ask(self, content, max_tokens):
         try:
             resp = self.http.post(
                 API_URL,
@@ -88,8 +121,8 @@ class Claude:
                 },
                 json={
                     "model": self.model,
-                    "max_tokens": 4000,
-                    "messages": [{"role": "user", "content": prompt}],
+                    "max_tokens": max_tokens,
+                    "messages": [{"role": "user", "content": content}],
                 },
                 timeout=TIMEOUT,
             )
@@ -98,7 +131,63 @@ class Claude:
         if resp.status_code >= 300:
             raise ClaudeError("Claude antwoordde %s: %s" % (resp.status_code, resp.text[:300]))
         body = resp.json()
-        text = "".join(part.get("text", "") for part in body.get("content") or [] if part.get("type") == "text")
+        return "".join(part.get("text", "") for part in body.get("content") or [] if part.get("type") == "text")
+
+    def read_receipt(self, data, media_type):
+        """A receipt image or PDF -> the store-neutral receipt dict (without id)."""
+        media_type = (media_type or "").split(";")[0].strip().lower()
+        if media_type == "image/jpg":
+            media_type = "image/jpeg"
+        if media_type not in MEDIA_TYPES:
+            raise ClaudeError("Dit bestandstype (%s) kan ik niet lezen: stuur een afbeelding of PDF." % (media_type or "?"))
+        if len(data) > MAX_BYTES:
+            raise ClaudeError("Het bestand is groter dan 5 MB. Stuur een schermafbeelding of een kleinere foto.")
+        encoded = base64.b64encode(data).decode()
+        kind = "document" if media_type == "application/pdf" else "image"
+        content = [
+            {"type": kind, "source": {"type": "base64", "media_type": media_type, "data": encoded}},
+            {"type": "text", "text": READ_PROMPT},
+        ]
+        found = _json_object(self._ask(content, 8000))
+        lines = []
+        for line in found.get("lines") or []:
+            if not isinstance(line, dict) or not str(line.get("raw") or "").strip():
+                continue
+            quantity = _number(line.get("quantity")) or 1.0
+            unit_price = _number(line.get("unit_price"))
+            amount = _number(line.get("amount")) or round(quantity * unit_price, 2)
+            lines.append({
+                "raw": " ".join(str(line["raw"]).split()),
+                "quantity": round(quantity, 3),
+                "unit": "kg" if str(line.get("unit") or "").lower() == "kg" else "st",
+                "unit_price": round(unit_price or (amount / quantity if quantity else 0), 2),
+                "amount": round(amount, 2),
+                "discount": round(abs(_number(line.get("discount"))), 2),
+                "article_id": "",
+            })
+        if not lines:
+            raise ClaudeError("Ik vond geen artikels op dit ticket.")
+        date = str(found.get("date") or "").strip()[:19]
+        return {
+            "store": str(found.get("store") or "").strip() or "Onbekend",
+            "store_name": str(found.get("store_name") or found.get("store") or "").strip(),
+            "date": date,
+            "total": round(_number(found.get("total")) or sum(l["amount"] - l["discount"] for l in lines), 2),
+            "currency": "EUR",
+            "lines": lines,
+        }
+
+    def map_lines(self, lines, products, open_items, store="Lidl"):
+        """[{line, product, list_entry, confidence}] for ``lines``."""
+        if not lines:
+            return []
+        prompt = PROMPT.format(
+            products=_bullets(sorted(products)),
+            open_items=_bullets(open_items),
+            store=store,
+            lines=_bullets(lines),
+        )
+        text = self._ask(prompt, 4000)
         wanted = set(lines)
         out = []
         for item in _json_array(text):

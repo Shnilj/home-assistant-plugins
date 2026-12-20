@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import secrets
 import sys
 
 from .claude import Claude
@@ -16,6 +17,8 @@ from .web import server
 
 OPTIONS_PATH = "/data/options.json"
 TOKEN_PATH = "/data/lidl_token.json"
+UPLOAD_KEY_PATH = "/data/upload_key"
+SHARE_PORT = 8094
 DEFAULTS = {
     "log_level": "info",
     "todo_entity": "todo.shopping_list",
@@ -27,6 +30,8 @@ DEFAULTS = {
     "claude_model": "claude-haiku-5-5",
     "poll_minutes": 60,
     "checkoff_days": 2,
+    "upload_key": "",
+    "keep_images": False,
     "data_folder": "/config",
 }
 
@@ -47,6 +52,27 @@ def setup_logging(level):
         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s",
         stream=sys.stdout,
     )
+
+
+def upload_key(from_options, path=UPLOAD_KEY_PATH):
+    """The key a phone needs to post a receipt: the option, else one made once and kept."""
+    key = str(from_options or "").strip()
+    if key:
+        return key
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            key = handle.read().strip()
+    except OSError:
+        key = ""
+    if not key:
+        key = secrets.token_urlsafe(18)
+        try:
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(key)
+        except OSError:
+            pass
+    return key
 
 
 def build(options):
@@ -77,8 +103,13 @@ def main():
         "aan" if controller.claude.configured else "uit",
         options["data_folder"],
     )
-    server.serve(controller, port=int(os.environ.get("PORT", "8095")),
-                 poll_minutes=int(options["poll_minutes"]))
+    server.serve(
+        controller,
+        port=int(os.environ.get("PORT", "8095")),
+        poll_minutes=int(options["poll_minutes"]),
+        upload={"port": SHARE_PORT, "token": upload_key(options["upload_key"]),
+                "keep_images": bool(options["keep_images"])},
+    )
 
 
 if __name__ == "__main__":

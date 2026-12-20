@@ -1,5 +1,6 @@
 """Tests for Boodschappen — temp folders and fakes, no Supervisor, no network."""
 
+import io
 import json
 import os
 import sys
@@ -77,9 +78,15 @@ class FakeHA:
 class FakeClaude:
     configured = True
 
-    def __init__(self, answers):
+    def __init__(self, answers, receipt=None):
         self.answers = answers
         self.calls = []
+        self.receipt = receipt
+        self.reads = 0
+
+    def read_receipt(self, data, media_type):
+        self.reads += 1
+        return json.loads(json.dumps(self.receipt))
 
     def map_lines(self, lines, products, open_items, store="Lidl"):
         self.calls.append(list(lines))
@@ -391,3 +398,115 @@ def test_supervisor_token_falls_back_to_s6_file(tmp_path, monkeypatch):
     assert supervisor_token(str(saved)) == "from-env"
     monkeypatch.delenv("SUPERVISOR_TOKEN")
     assert supervisor_token(str(tmp_path / "missing")) == ""
+
+
+# -- shared receipts -------------------------------------------------------
+
+READ = {
+    "store": "Lidl", "store_name": "Lidl Oostkamp", "date": "2026-12-20T17:55:00", "total": 6.86,
+    "currency": "EUR",
+    "lines": [
+        {"raw": "SKYR YOGHURT", "quantity": 3, "unit": "st", "unit_price": 1.79, "amount": 5.37,
+         "discount": 0.81, "article_id": ""},
+        {"raw": "BANAAN RFA", "quantity": 0.78, "unit": "kg", "unit_price": 1.13, "amount": 0.88,
+         "discount": 0, "article_id": ""},
+    ],
+}
+JPEG = b"\xff\xd8\xff\xe0fake-jpeg"
+
+
+def shared(tmp_path, summaries=("skyr", "bananen")):
+    claude = FakeClaude({"SKYR YOGHURT": ("Skyr", "skyr", 0.95), "BANAAN RFA": ("Bananen", "bananen", 0.95)}, READ)
+    store = Store(str(tmp_path / "config"))
+    ha = FakeHA(list(summaries))
+    ctl = Controller(store, lidl=None, ha=ha, claude=claude, clock=lambda: NOW)
+    return ctl, ha, claude
+
+
+def test_ingest_reads_names_and_ticks_off(tmp_path):
+    ctl, ha, claude = shared(tmp_path)
+    result = ctl.ingest(JPEG, "image/jpeg")
+    assert result["duplicate"] is False and result["ticked"] == 2
+    assert ha.status_of("skyr") == "completed" and ha.status_of("bananen") == "completed"
+    assert result["receipt"]["store_name"] == "Lidl Oostkamp"
+    receipt = ctl.store.receipts()[0]
+    assert receipt["id"].startswith("upload-") and receipt["source"] == "upload"
+    assert not os.path.exists(os.path.join(ctl.store.receipts_dir, "images"))
+    # the same file again is recognised without asking Claude
+    assert ctl.ingest(JPEG, "image/jpeg")["duplicate"] is True
+    assert claude.reads == 1
+
+
+def test_ingest_spots_the_same_purchase_from_another_source(tmp_path):
+    ctl, _, claude = shared(tmp_path)
+    ctl.ingest(JPEG, "image/jpeg")
+    assert ctl.ingest(JPEG + b"-screenshot-2", "image/jpeg")["duplicate"] is True
+    assert claude.reads == 2 and len(ctl.store.receipts()) == 1
+
+
+def test_ingest_keeps_image_when_asked(tmp_path):
+    ctl, _, _ = shared(tmp_path)
+    ctl.ingest(JPEG, "image/jpeg", keep_image=True)
+    images = os.listdir(os.path.join(ctl.store.receipts_dir, "images"))
+    assert len(images) == 1 and images[0].endswith(".jpg")
+
+
+def test_ingest_needs_claude(tmp_path):
+    store = Store(str(tmp_path / "c"))
+    ctl = Controller(store, ha=FakeHA([]), claude=None, clock=lambda: NOW)
+    with pytest.raises(ValueError):
+        ctl.ingest(JPEG, "image/jpeg")
+
+
+def test_sniff_and_share_app(tmp_path):
+    from app.web.server import create_share_app, sniff
+    assert sniff(JPEG, "application/octet-stream") == "image/jpeg"
+    assert sniff(b"%PDF-1.7", "") == "application/pdf"
+    assert sniff(b"????", "image/png") == "image/png"
+    ctl, ha, _ = shared(tmp_path)
+    client = create_share_app(ctl, "geheim").test_client()
+    assert client.post("/upload", data=JPEG).status_code == 401
+    assert client.post("/upload?key=fout", data=JPEG).status_code == 401
+    r = client.post("/upload", data=JPEG, headers={"Authorization": "Bearer geheim",
+                                                    "Content-Type": "application/octet-stream"})
+    assert r.status_code == 200
+    assert r.get_data(as_text=True) == "Lidl Oostkamp gelezen: 2 artikels, 2 items afgevinkt."
+    r = client.post("/upload?key=geheim", data={"photo": (io.BytesIO(JPEG), "t.jpg")},
+                    content_type="multipart/form-data")
+    assert r.get_data(as_text=True) == "Dit ticket had ik al (Lidl Oostkamp)."
+
+
+def test_panel_upload(tmp_path):
+    ctl, ha, _ = shared(tmp_path)
+    client = create_app(ctl, {"port": 8094, "token": "k"}).test_client()
+    assert client.get("/api/state").get_json()["upload"] == {"port": 8094, "token": "k"}
+    r = client.post("/api/upload", data={"file": (io.BytesIO(JPEG), "t.jpg")}, content_type="multipart/form-data")
+    assert r.status_code == 200 and r.get_json()["ticked"] == 2
+
+
+def test_read_receipt_parses_vision_answer():
+    class S:
+        def post(self, url, **kw):
+            content = kw["json"]["messages"][0]["content"]
+            assert content[0]["type"] == "image" and content[0]["source"]["media_type"] == "image/jpeg"
+            text = json.dumps({"store": "Lidl", "store_name": "Lidl Oostkamp", "date": "2026-12-14T19:55:00",
+                               "total": "46,96", "lines": [
+                                   {"raw": " SKYR  YOGHURT ", "quantity": 3, "unit_price": 1.79, "amount": 5.37, "discount": -0.81},
+                                   {"raw": "BANAAN RFA", "quantity": 0.78, "unit": "kg", "unit_price": 1.13, "amount": 0.88},
+                                   {"raw": "", "amount": 1}]})
+            return FakeResponse(200, {"content": [{"type": "text", "text": "```json\n" + text + "\n```"}]})
+    r = Claude("k", session=S()).read_receipt(JPEG, "image/jpg")
+    assert r["total"] == 46.96 and r["store_name"] == "Lidl Oostkamp"
+    assert r["lines"][0] == {"raw": "SKYR YOGHURT", "quantity": 3, "unit": "st", "unit_price": 1.79,
+                             "amount": 5.37, "discount": 0.81, "article_id": ""}
+    assert r["lines"][1]["unit"] == "kg" and len(r["lines"]) == 2
+    with pytest.raises(ClaudeError):
+        Claude("k", session=S()).read_receipt(b"x", "text/plain")
+
+
+def test_upload_key_is_made_once(tmp_path):
+    from app.main import upload_key
+    path = str(tmp_path / "key")
+    first = upload_key("", path)
+    assert first and upload_key("", path) == first
+    assert upload_key("eigen", path) == "eigen"

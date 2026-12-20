@@ -71,10 +71,15 @@
       '<text class="hs-ring-text" x="30" y="34" text-anchor="middle">' + done + "/" + total + "</text></svg>";
   }
 
-  function notices() {
+  function notices(onTickets) {
     var s = state.status, out = "";
+    if (!s.ai) {
+      out += '<div class="notice is-warning"><h2>Geen Claude API-key</h2><p>Zonder sleutel kan de add-on geen gedeelde tickets lezen en worden ticketlijnen enkel op woorden vergeleken. Vul hem in bij de opties van de add-on.</p></div>';
+    }
     if (!s.lidl_configured) {
-      out += '<div class="notice is-warning"><h2>Lidl Plus is nog niet gekoppeld</h2><p>Plak een refresh token in de opties van de add-on (Instellingen › Add-ons › Boodschappen › Configuratie). Hoe je er een maakt, staat in de documentatie.</p></div>';
+      if (onTickets) {
+        out += '<div class="notice"><h2>Lidl Plus ophalen staat uit</h2><p>Optioneel: met een refresh token in de opties haalt de add-on Lidl-tickets ook zelf op. Delen werkt zonder.</p></div>';
+      }
     } else if (s.lidl === "auth" || s.lidl === "error") {
       out += '<div class="notice is-warning"><h2>Lidl Plus werkt niet</h2><p>' + esc(s.error) + "</p></div>";
     }
@@ -125,10 +130,11 @@
   function renderList() {
     var open = state.open.map(function (i) { return row(i, false); }).join("") || '<div class="empty-row">Niets meer te kopen.</div>';
     var done = state.done.map(function (i) { return row(i, true); }).join("");
-    return notices() + summaryCard() + question() +
+    return notices(false) + summaryCard() + question() +
       '<form class="add-row" id="add-form">' +
       '<input id="add-input" type="text" autocomplete="off" placeholder="Iets toevoegen" aria-label="Iets toevoegen aan de lijst">' +
-      '<button class="hs-round is-accent" type="submit" aria-label="Toevoegen">' + PLUS + "</button></form>" +
+      '<button class="hs-round is-accent" type="submit" aria-label="Toevoegen">' + PLUS + "</button>" +
+      '<button class="hs-round" type="button" data-pick-receipt aria-label="Ticket toevoegen (foto of PDF)" title="Ticket toevoegen">' + RECEIPT + "</button></form>" +
       '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Te kopen</span><span>' + state.open.length + "</span></div>" +
       '<div class="hs-group">' + open + "</div></div>" +
       (done ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Gekocht</span><span>Tik om terug te zetten</span></div><div class="hs-group">' + done + "</div></div>" : "");
@@ -162,7 +168,8 @@
     var s = state.status;
     var status = '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Tickets</div>' +
       '<div class="hs-figure"><span class="hs-figure-n">' + state.receipts.length + '</span><span class="hs-figure-label">recent</span></div></div>' +
-      '<button class="pill-button" type="button" id="sync"' + (s.lidl_configured ? "" : " disabled") + ">Nu ophalen</button></div>" +
+      '<span class="button-pair"><button class="pill-button" type="button" data-pick-receipt>Ticket toevoegen</button>' +
+      (s.lidl_configured ? '<button class="pill-button is-quiet" type="button" id="sync">Lidl ophalen</button>' : "") + "</span></div>" +
       '<div class="hs-summary-foot">Lidl Plus: <b>' + ({ ok: "verbonden", missing: "niet ingesteld", auth: "token geweigerd", error: "fout", unknown: "nog niet geprobeerd" }[s.lidl] || esc(s.lidl)) + "</b> · Claude: <b>" + (s.ai ? "aan" : "uit") + "</b>" +
       (s.last_sync ? " · opgehaald " + esc(day(s.last_sync)) + " " + esc(String(s.last_sync).slice(11, 16)) : "") + "</div></section>";
     var list = state.receipts.map(function (r) {
@@ -184,9 +191,19 @@
     var log = (s.log || []).map(function (e) {
       return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name" style="font-size:14px;font-weight:500">' + esc(e.text) + '</span><span class="hs-row-sub">' + esc(day(e.at)) + " " + esc(String(e.at).slice(11, 16)) + "</span></span></div>";
     }).join("");
-    return notices() + status +
+    var up = state.upload || {};
+    var host = location.hostname;
+    try { host = window.parent.location.hostname || host; } catch (e) { /* not same-origin */ }
+    var share = up.port && up.token ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Delen vanaf je gsm</span><span>HTTP Shortcuts</span></div>' +
+      '<div class="notice"><p>Deel een kassabon vanuit de Lidl- of AH-app naar een snelkoppeling in <b>HTTP Shortcuts</b>. Werkt als je gsm thuis op de wifi zit.</p>' +
+      '<dl class="share-facts"><dt>Methode</dt><dd>POST</dd>' +
+      '<dt>Adres</dt><dd><code>http://' + esc(host) + ":" + up.port + '/upload</code></dd>' +
+      '<dt>Header</dt><dd><code>Authorization: Bearer ' + esc(up.token) + '</code> <button class="text-button" type="button" data-copy="' + esc(up.token) + '">Kopieer sleutel</button></dd>' +
+      "<dt>Body</dt><dd>het gedeelde bestand</dd></dl>" +
+      '<p>Gebruik het IP-adres van Home Assistant als je HA via een andere naam opent.</p></div></div>' : "";
+    return notices(true) + status +
       '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Ontvangen</span><span>Totaal</span></div><div class="hs-group">' + list + "</div></div>" +
-      (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "");
+      share + (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "");
   }
 
   function render() {
@@ -230,6 +247,12 @@
         api("GET", "api/receipts/" + encodeURIComponent(id)).then(function (t) { ticketCache[id] = t; render(); })
           .catch(function (err) { toast(err.message); });
       }
+    } else if (el.hasAttribute("data-pick-receipt")) {
+      picker().click();
+    } else if (el.hasAttribute("data-copy")) {
+      var value = el.getAttribute("data-copy");
+      (navigator.clipboard ? navigator.clipboard.writeText(value) : Promise.reject())
+        .then(function () { toast("Sleutel gekopieerd"); }, function () { toast(value); });
     } else if (el.id === "sync") {
       el.disabled = true;
       el.textContent = "Bezig…";
@@ -250,6 +273,39 @@
     input.value = "";
     act(api("POST", "api/items", { summary: text }));
   });
+
+  var input = null;
+  function picker() {
+    if (input) { return input; }
+    input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*,application/pdf";
+    input.hidden = true;
+    input.addEventListener("change", function () {
+      var file = input.files && input.files[0];
+      input.value = "";
+      if (!file) { return; }
+      upload(file);
+    });
+    document.body.appendChild(input);
+    return input;
+  }
+
+  function upload(file) {
+    var form = new FormData();
+    form.append("file", file, file.name || "ticket");
+    toast("Ticket lezen…");
+    fetch("api/upload", { method: "POST", body: form }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok) { throw new Error(data.error || ("Fout " + resp.status)); }
+        return data;
+      });
+    }).then(function (data) {
+      ticketCache = {};
+      toast(data.message || "Ticket gelezen");
+      return load();
+    }).catch(function (err) { toast(err.message); });
+  }
 
   load();
   setInterval(function () {

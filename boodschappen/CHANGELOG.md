@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.2.0 — 2026-12-21
+
+**Share a receipt from any store.** Claude reads a receipt image or PDF and it
+goes through the same naming, ticking off and history as a Lidl Plus ticket.
+
+- *Ticket toevoegen* in the panel (and a receipt button next to the add field)
+  opens your photos and files.
+- Port 8094 takes `POST /upload` with an upload key, for one-tap sharing from
+  the Android share menu with HTTP Shortcuts. The key is made for you and
+  shown under Tickets.
+- The same purchase shared twice, or shared and fetched, is stored once.
+- Images are not kept unless `keep_images` is on.
+- Lidl Plus is now optional: no nagging on the list when it is not set up.
+
 ## 0.1.1 — 2026-12-20
 
 - **Fix: every call to the shopping list failed with 401.** `run.sh` ran under

@@ -77,6 +77,13 @@ main { max-width: 560px; margin: 0 auto; padding: 14px var(--space-4) var(--spac
 .text-button { border: 0; background: none; padding: 8px 4px; font-size: 14px; font-weight: 600; color: var(--ink); cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
 .pill-button { border: 0; border-radius: var(--radius-full); height: 36px; padding: 0 16px; font-size: 14px; font-weight: 600; background: var(--ink); color: var(--surface); cursor: pointer; }
 .pill-button[disabled] { opacity: .5; cursor: default; }
+.pill-button.is-quiet { background: var(--surface-sunken); color: var(--ink); }
+.button-pair { display: flex; flex-direction: column; gap: var(--space-2); align-items: flex-end; }
+.share-facts { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 6px 0; font-size: 14px; }
+.share-facts dt { color: var(--ink-muted); }
+.share-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.share-facts code, .notice code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; background: var(--surface-sunken); padding: 1px 5px; border-radius: 6px; }
+.notice b { color: var(--ink); }
 
 .hs-row-sub { display: block; font-size: 12px; line-height: 16px; font-weight: 400; color: var(--ink-muted); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hs-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; padding: 6px 0; }

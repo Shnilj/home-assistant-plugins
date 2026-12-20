@@ -16,6 +16,7 @@ A sync goes:
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import threading
 from datetime import datetime, timedelta
@@ -73,26 +74,78 @@ class Controller:
                 self.status.update(lidl="error", error=str(err), syncing=False)
                 LOG.warning("%s", err)
                 return {"new": 0, "error": str(err)}
-            items = self._items_or_none()
-            open_summaries = [i["summary"] for i in items or [] if i["status"] == "needs_action"]
-            raws = []
-            for receipt in fresh:
-                for line in receipt.get("lines") or []:
-                    if key(line["raw"]) not in self.state["aliases"] and line["raw"] not in raws:
-                        raws.append(line["raw"])
-            hints = {}
-            for start in range(0, len(raws), BATCH):
-                hints.update(self._name_lines(raws[start:start + BATCH], open_summaries, "Lidl"))
-            for receipt in sorted(fresh, key=lambda r: r.get("date") or ""):
-                self._process(receipt, items, hints)
-            self.store.rebuild_purchases()
-            self.store.save()
+            items = self._digest(fresh)
             self.status.update(last_sync=now(), syncing=False)
             if self.status.get("lidl") == "ok" and items is not None:
                 self.status["error"] = None
             if fresh:
                 LOG.info("%d nieuwe ticket(s) verwerkt", len(fresh))
             return {"new": len(fresh)}
+
+    def _digest(self, fresh):
+        """Name the lines of new receipts, tick off, save. Returns the list items."""
+        items = self._items_or_none()
+        open_summaries = [i["summary"] for i in items or [] if i["status"] == "needs_action"]
+        raws = []
+        for receipt in fresh:
+            for line in receipt.get("lines") or []:
+                if key(line["raw"]) not in self.state["aliases"] and line["raw"] not in raws:
+                    raws.append(line["raw"])
+        hints = {}
+        store_name = (fresh[0].get("store") if fresh else None) or "Lidl"
+        for start in range(0, len(raws), BATCH):
+            hints.update(self._name_lines(raws[start:start + BATCH], open_summaries, store_name))
+        for receipt in sorted(fresh, key=lambda r: r.get("date") or ""):
+            self._process(receipt, items, hints)
+        self.store.rebuild_purchases()
+        self.store.save()
+        return items
+
+    # -- uploads -----------------------------------------------------------
+
+    def _duplicate_of(self, receipt):
+        """An existing receipt for the same purchase: same store, minute and total."""
+        when = (receipt.get("date") or "")[:16]
+        for other in self.store.receipts():
+            if (
+                (other.get("date") or "")[:16] == when
+                and abs(float(other.get("total") or 0) - float(receipt.get("total") or 0)) < 0.02
+                and (other.get("store") or "").lower() == (receipt.get("store") or "").lower()
+            ):
+                return other
+        return None
+
+    def ingest(self, data, media_type, keep_image=False):
+        """A shared receipt image or PDF: read it, then treat it like a fetched ticket."""
+        if not data:
+            raise ValueError("Er kwam geen bestand mee.")
+        if not self.claude or not self.claude.configured:
+            raise ValueError("Om een ticket te lezen is een Claude API-key nodig: vul die in bij de opties.")
+        digest = hashlib.sha1(data).hexdigest()[:12]
+        rid = "upload-" + digest
+        with self._lock:
+            known = self.store.receipt(rid)
+            if known:
+                return {"receipt": _receipt_summary(known), "duplicate": True, "ticked": 0}
+        receipt = self.claude.read_receipt(data, media_type)  # slow: outside the lock
+        receipt["id"] = rid
+        receipt["source"] = "upload"
+        if not receipt["date"]:
+            receipt["date"] = now()
+        with self._lock:
+            twin = self._duplicate_of(receipt)
+            if twin:
+                return {"receipt": _receipt_summary(twin), "duplicate": True, "ticked": 0}
+            self.store.save_receipt(receipt, {"source": "upload", "media_type": media_type, "sha1": digest})
+            if keep_image:
+                self.store.save_image(rid, data, media_type)
+            before = set(self.state["checked"])
+            self._digest([receipt])
+            ticked = len(set(self.state["checked"]) - before)
+            self.store.log("Ticket gelezen: %s, %s, %d artikels" % (
+                receipt.get("store_name") or receipt["store"], receipt["date"][:10], len(receipt["lines"])))
+            self.store.save()
+            return {"receipt": _receipt_summary(receipt), "duplicate": False, "ticked": ticked}
 
     def _fetch_new(self):
         known = set(self.state["processed"])

@@ -35,4 +35,16 @@ configuration:
   checkoff_days:
     name: Afvinken tot (dagen)
     description: Hoe oud een ticket mag zijn om nog dingen van de lijst af te vinken.
-network: {}
+  upload_key:
+    name: Uploadsleutel
+    description: >-
+      Sleutel die je gsm meestuurt met een gedeeld ticket. Laat leeg en de
+      add-on maakt er zelf een; je ziet hem in het tabblad Tickets.
+  keep_images:
+    name: Ticketafbeeldingen bewaren
+    description: >-
+      Bewaar ook de gedeelde afbeelding of PDF in receipts/images. Standaard
+      uit: op tickets staan de laatste cijfers van je kaarten en het saldo van
+      je maaltijdcheques.
+network:
+  8094/tcp: Tickets delen vanaf je gsm

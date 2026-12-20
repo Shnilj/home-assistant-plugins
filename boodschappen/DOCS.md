@@ -1,6 +1,11 @@
 # Boodschappen
 
-Your Lidl Plus receipts tick off the shopping list.
+Your receipts tick off the shopping list. They get in two ways:
+
+- **Share them from your phone** (any store: Lidl, Albert Heijn, Colruyt, a
+  photo of a paper receipt). Claude reads the image or PDF. Needs a Claude API
+  key.
+- **Lidl Plus fetched automatically**, with a refresh token (optional, see below).
 
 1. **Every hour it fetches new tickets** from Lidl Plus and keeps them as plain
    JSON.
@@ -21,6 +26,37 @@ Only tickets from the last `checkoff_days` days (default 2) tick anything off.
 On the first run it imports up to 60 older tickets as history, without ticking
 anything.
 
+## Sharing a receipt
+
+**From the panel:** the receipt button next to "Iets toevoegen", or *Ticket
+toevoegen* in Tickets, opens your photos and files. Share the receipt from
+the Lidl or AH app to your gallery or Files first, then pick it.
+
+**In one tap from the share menu (Android, at home):** the add-on listens on
+port 8094 for `POST /upload` with the upload key. The free app
+[HTTP Shortcuts](https://http-shortcuts.rmy.ch/) can put that in the share
+menu:
+
+1. New shortcut → *Regular Shortcut*, name it "Boodschappen".
+2. Method `POST`, URL `http://<Home Assistant IP>:8094/upload`.
+3. Request headers: `Authorization` = `Bearer <upload key>` (Tickets tab →
+   *Kopieer sleutel*).
+4. Request body: *File* (the shared file as the body). A form with a file
+   field works too; the add-on takes the first file it finds.
+5. Trigger & execution settings: allow it in the share menu for files.
+6. Response handling: show the response as a toast. It says what was read and
+   how much was ticked off.
+
+The port is only reachable on your home network. Away from home, use the
+panel. Set the host port empty in the add-on's network settings to switch it
+off.
+
+The same purchase shared twice, or shared and also fetched from Lidl Plus, is
+recognised (same store, minute and total) and stored once.
+
+The image itself is not kept unless you turn on `keep_images`: receipts show
+the last digits of your cards and your meal-voucher balance.
+
 ## Options
 
 | Option | Default | What it does |
@@ -30,10 +66,12 @@ anything.
 | `lidl_country` | `BE` | Country of your Lidl Plus account. |
 | `lidl_language` | `nl` | Language for the Lidl API. |
 | `lidl_app_version` | `16.45.5` | Version the add-on claims to be. Lidl refuses obviously fake ones; raise it if Lidl starts refusing. |
-| `anthropic_api_key` | — | Optional. A Claude API key from console.anthropic.com. Billed separately from a Claude subscription. |
+| `anthropic_api_key` | — | A Claude API key from console.anthropic.com, billed separately from a Claude subscription. Needed to read shared receipts; optional for Lidl Plus. |
 | `claude_model` | `claude-haiku-5-5` | The model that names receipt lines. A small model is plenty. |
 | `poll_minutes` | `60` | How often to look for new tickets. |
 | `checkoff_days` | `2` | How old a ticket may be and still tick things off. |
+| `upload_key` | — | Key for the share port. Empty: the add-on makes one and shows it under Tickets. |
+| `keep_images` | `false` | Also store shared images and PDFs in `receipts/images/`. |
 
 ## Getting a Lidl Plus refresh token
 
@@ -78,13 +116,15 @@ machine (Samba or the File editor add-on), included in backups:
 
 ## What goes to Claude
 
-Only when `anthropic_api_key` is set, and only for receipt lines it has never
-seen: the line texts, the product names it already knows, and the open items
-on the shopping list. No totals, no store address, no account details.
+Only when `anthropic_api_key` is set:
+
+- A shared receipt, as the image or PDF you shared, to read it.
+- Receipt lines it has never seen, with the product names it already knows
+  and the open items on the shopping list, to name them.
 
 ## Not yet
 
 - Recipes and the openNutrition sync: the next step.
 - Adding regular purchases to the list automatically: for now you tap **+**.
-- Other stores: the receipt format is store-neutral, but only Lidl is fetched.
+- Fetching other stores automatically: only Lidl is fetched; others come in by sharing.
 - MQTT entities.

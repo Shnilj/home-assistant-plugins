@@ -40,8 +40,8 @@ sidebar; everything lives in one editable JSON file.
 
 ### 🛒 [Boodschappen](./boodschappen)
 
-Your **Lidl Plus receipts tick off the shopping list**. Every hour it fetches
-new tickets, works out what each line is (`HALFV. MELK 1L` → *Halfvolle
+Your **receipts tick off the shopping list**. Share a receipt from any store
+(Claude reads the image), or let it fetch Lidl Plus tickets every hour. It works out what each line is (`HALFV. MELK 1L` → *Halfvolle
 melk*, optionally with Claude), and ticks off the matching items on a Home
 Assistant to-do list, asking once when it is guessing. It also learns what you
 buy regularly and shows when it is about time again. Receipts are kept as

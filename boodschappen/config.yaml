@@ -1,9 +1,10 @@
 name: Boodschappen
-version: "0.1.1"
+version: "0.2.0"
 slug: boodschappen
 description: >-
-  Reads your Lidl Plus receipts, ticks off what you bought on the Home
-  Assistant shopping list, and learns what you buy regularly.
+  Reads your receipts (Lidl Plus, or any receipt you share from your phone),
+  ticks off what you bought on the Home Assistant shopping list, and learns
+  what you buy regularly.
 url: https://github.com/Shnilj/home-assistant-plugins/tree/main/boodschappen
 codenotary: shniljj@gmail.com
 arch:
@@ -17,6 +18,12 @@ ingress: true
 ingress_port: 8095
 panel_icon: mdi:cart-check
 panel_title: Boodschappen
+# Port for sharing a receipt straight from the phone (HTTP Shortcuts on
+# Android). Needs the upload key; set the host port empty to switch it off.
+ports:
+  8094/tcp: 8094
+ports_description:
+  8094/tcp: Receipt sharing from your phone (POST /upload, needs the upload key)
 # Calls todo.get_items / add_item / update_item through the Supervisor proxy.
 homeassistant_api: true
 # Receipts, purchases.jsonl and boodschappen.json live in the add-on's own,
@@ -34,6 +41,8 @@ options:
   claude_model: claude-haiku-5-5
   poll_minutes: 60
   checkoff_days: 2
+  upload_key: ""
+  keep_images: false
 schema:
   log_level: list(debug|info|warning|error)
   todo_entity: match(^todo\.[a-z0-9_]+$)
@@ -45,3 +54,5 @@ schema:
   claude_model: str
   poll_minutes: int(15,1440)
   checkoff_days: int(0,14)
+  upload_key: password?
+  keep_images: bool

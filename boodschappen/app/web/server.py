@@ -6,12 +6,14 @@ behind /api/hassio_ingress/<token>/ and absolute paths would escape it.
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import threading
 
 from flask import Flask, jsonify, request, send_from_directory
 
+from ..claude import ClaudeError
 from ..controller import NotFound
 from ..homeassistant import HomeAssistantError
 
@@ -19,8 +21,49 @@ LOG = logging.getLogger("boodschappen.web")
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 
-def create_app(controller):
+MAX_UPLOAD = 12 * 1024 * 1024
+
+
+def sniff(data, declared=""):
+    """The media type of an upload, from its first bytes when the sender is vague."""
+    declared = (declared or "").split(";")[0].strip().lower()
+    if data[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if data[:4] == b"%PDF":
+        return "application/pdf"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return declared
+
+
+def read_upload(req):
+    """(bytes, media type) from a multipart form (any field) or a raw body."""
+    for storage in req.files.values():
+        data = storage.read()
+        if data:
+            return data, sniff(data, storage.mimetype)
+    data = req.get_data(cache=False)
+    return data, sniff(data, req.content_type)
+
+
+def upload_reply(result):
+    receipt = result["receipt"]
+    where = receipt.get("store_name") or receipt.get("store") or "ticket"
+    if result["duplicate"]:
+        return "Dit ticket had ik al (%s)." % where
+    ticked = result["ticked"]
+    return "%s gelezen: %d artikels, %s afgevinkt." % (
+        where, receipt["count"], "niets" if not ticked else "%d item%s" % (ticked, "" if ticked == 1 else "s"))
+
+
+def create_app(controller, upload=None):
+    upload = upload or {}
     app = Flask(__name__, static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD
 
     @app.get("/")
     def index():
@@ -36,7 +79,14 @@ def create_app(controller):
 
     @app.get("/api/state")
     def api_state():
-        return jsonify(controller.view())
+        return jsonify(dict(controller.view(), upload={
+            "port": upload.get("port"), "token": upload.get("token")}))
+
+    @app.post("/api/upload")
+    def api_upload():
+        data, media_type = read_upload(request)
+        result = controller.ingest(data, media_type, keep_image=upload.get("keep_images", False))
+        return jsonify(dict(result, message=upload_reply(result)))
 
     @app.get("/api/receipts/<receipt_id>")
     def api_receipt(receipt_id):
@@ -79,6 +129,51 @@ def create_app(controller):
     def ha_error(err):
         return jsonify({"error": str(err)}), 502
 
+    @app.errorhandler(ClaudeError)
+    def claude_error(err):
+        return jsonify({"error": str(err)}), 502
+
+    @app.errorhandler(413)
+    def too_big(err):
+        return jsonify({"error": "Het bestand is te groot (max. 12 MB)."}), 413
+
+    return app
+
+
+def create_share_app(controller, token, keep_images=False):
+    """The one URL a phone posts a shared receipt to, outside ingress.
+
+    Lives on its own port, answers only POST /upload, and only with the right
+    key (``Authorization: Bearer <key>``, or ``?key=``). Replies in plain text,
+    because HTTP Shortcuts shows the reply as a toast.
+    """
+    app = Flask(__name__ + ".share", static_folder=None)
+    app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD
+
+    def text(message, status=200):
+        return message, status, {"Content-Type": "text/plain; charset=utf-8"}
+
+    @app.get("/")
+    def hello():
+        return text("Boodschappen: stuur een ticket met POST /upload.")
+
+    @app.post("/upload")
+    def share_upload():
+        given = (request.headers.get("Authorization") or "").replace("Bearer", "", 1).strip() \
+            or request.args.get("key", "")
+        if not token or not hmac.compare_digest(given, token):
+            return text("Verkeerde of ontbrekende sleutel.", 401)
+        data, media_type = read_upload(request)
+        try:
+            result = controller.ingest(data, media_type, keep_image=keep_images)
+        except (ValueError, ClaudeError) as err:
+            return text(str(err), 400)
+        return text(upload_reply(result))
+
+    @app.errorhandler(413)
+    def too_big(err):
+        return text("Het bestand is te groot (max. 12 MB).", 413)
+
     return app
 
 
@@ -99,10 +194,19 @@ def start_poller(controller, minutes):
     return stop
 
 
-def serve(controller, port=8095, poll_minutes=60):
+def serve(controller, port=8095, poll_minutes=60, upload=None):
     from waitress import serve as waitress_serve
 
+    upload = upload or {}
     start_poller(controller, poll_minutes)
-    app = create_app(controller)
+    if upload.get("port") and upload.get("token"):
+        share = create_share_app(controller, upload["token"], upload.get("keep_images", False))
+        threading.Thread(
+            target=waitress_serve, args=(share,),
+            kwargs={"host": "0.0.0.0", "port": upload["port"], "threads": 2},
+            name="share", daemon=True,
+        ).start()
+        LOG.info("Tickets delen kan op poort %d (POST /upload)", upload["port"])
+    app = create_app(controller, upload)
     LOG.info("Boodschappen luistert op poort %d", port)
     waitress_serve(app, host="0.0.0.0", port=port, threads=4)

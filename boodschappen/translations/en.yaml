@@ -34,4 +34,15 @@ configuration:
   checkoff_days:
     name: Tick off for (days)
     description: How old a ticket may be and still tick items off the list.
-network: {}
+  upload_key:
+    name: Upload key
+    description: >-
+      Key your phone sends with a shared receipt. Leave empty and the add-on
+      makes one; the Tickets tab shows it.
+  keep_images:
+    name: Keep receipt images
+    description: >-
+      Also store the shared image or PDF under receipts/images. Off by default:
+      receipts show the last digits of your cards and your meal-voucher balance.
+network:
+  8094/tcp: Receipt sharing from your phone
