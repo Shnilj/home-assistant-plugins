@@ -117,3 +117,5 @@ main { max-width: 560px; margin: 0 auto; padding: 14px var(--space-4) var(--spac
 .sheet-note { margin: 0; font-size: 13px; color: var(--ink-muted); }
 .sheet-results .row-button { min-height: 44px; }
 body.has-sheet { overflow: hidden; }
+.hs-row-raw { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 18px; color: var(--ink); overflow-wrap: anywhere; }
+input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) brightness(.6); cursor: pointer; }

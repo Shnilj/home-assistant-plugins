@@ -164,6 +164,52 @@
       '<div class="hs-group">' + regs.map(line).join("") + "</div></div>";
   }
 
+  var searchQuery = "";
+  var searchResults = null;
+  var searchTimer = null;
+
+  function searchHtml() {
+    if (!searchQuery) { return ""; }
+    if (searchResults === null) { return '<div class="hs-group"><div class="empty-row">Zoeken…</div></div>'; }
+    if (!searchResults.length) {
+      return '<div class="hs-group"><div class="empty-row">Niets gevonden voor “' + esc(searchQuery) + '”.</div></div>';
+    }
+    return '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Gevonden</span><span>Op het ticket</span></div><div class="hs-group">' +
+      searchResults.map(function (r) {
+        var price = r.unit_price != null ? " · " + euro(r.unit_price) : "";
+        return '<div class="hs-row"><button class="row-button" type="button" data-line="' + esc(r.raw) + '" data-pid="' + esc(r.product_id || "") + '" aria-label="' + esc(r.raw) + ' aanpassen">' +
+          '<span class="hs-row-main"><span class="hs-row-name">' + (r.product ? esc(r.product) : '<span style="color:var(--ink-muted)">Geen boodschap</span>') + "</span>" +
+          '<span class="hs-row-raw">' + esc(r.raw) + "</span>" +
+          '<span class="hs-row-sub">' + r.times + "× · laatst " + esc(day(r.last)) + price + (r.stores.length ? " · " + esc(r.stores.join(", ")) : "") + "</span></span></button></div>";
+      }).join("") + "</div></div>";
+  }
+
+  function runSearch() {
+    var q = searchQuery;
+    if (!q) { searchResults = null; paintSearch(); return; }
+    api("GET", "api/search?q=" + encodeURIComponent(q)).then(function (data) {
+      if (data.query !== searchQuery) { return; }
+      searchResults = data.results || [];
+      paintSearch();
+    }).catch(function (err) { toast(err.message); });
+  }
+
+  function paintSearch() {
+    var box = document.getElementById("search-results");
+    if (box) { box.innerHTML = searchHtml(); }
+    var list = document.getElementById("ticket-list");
+    if (list) { list.hidden = !!searchQuery; }
+  }
+
+  document.addEventListener("input", function (event) {
+    if (event.target.id !== "search-input") { return; }
+    searchQuery = event.target.value.trim();
+    searchResults = null;
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 200);
+    paintSearch();
+  });
+
   function renderTickets() {
     var s = state.status;
     var status = '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Tickets</div>' +
@@ -202,9 +248,12 @@
       '<dt>Header</dt><dd><code>Authorization: Bearer ' + esc(up.token) + '</code> <button class="text-button" type="button" data-copy="' + esc(up.token) + '">Kopieer sleutel</button></dd>' +
       "<dt>Body</dt><dd>het gedeelde bestand</dd></dl>" +
       '<p>Gebruik het IP-adres van Home Assistant als je HA via een andere naam opent.</p></div></div>' : "";
-    return notices(true) + status + share +
+    var search = '<form id="search-form" class="add-row" role="search"><input id="search-input" type="search" autocomplete="off" placeholder="Zoek een product in alle tickets" aria-label="Zoek een product in alle tickets" value="' + esc(searchQuery) + '"></form>' +
+      '<div id="search-results">' + searchHtml() + "</div>";
+    return notices(true) + status + search +
+      '<div id="ticket-list"' + (searchQuery ? " hidden" : "") + ">" + share +
       '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Ontvangen</span><span>Totaal</span></div><div class="hs-group">' + list + "</div></div>" +
-      (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "");
+      (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "") + "</div>";
   }
 
   function render() {
@@ -283,6 +332,12 @@
       if (!name) { return; }
       act(api("POST", "api/products/" + encodeURIComponent(sheet.pid), { name: name }))
         .then(function () { ticketCache = {}; closeSheet(); reopenTicket(); toast("Opgeslagen"); });
+      return;
+    }
+    if (event.target.id === "search-form") {
+      event.preventDefault();
+      var field = document.getElementById("search-input");
+      if (field) { field.blur(); }
       return;
     }
     if (event.target.id === "line-form") {
@@ -401,6 +456,7 @@
         ticketCache = {};
         closeSheet();
         reopenTicket();
+        if (searchQuery) { runSearch(); }
         toast(name ? "Onthouden: " + name : "Onthouden: geen boodschap");
       });
   }

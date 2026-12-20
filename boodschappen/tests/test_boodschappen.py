@@ -569,3 +569,25 @@ def test_fix_endpoints(tmp_path):
     r = client.post("/api/products/" + pid, json={"name": "Skyr naturel"})
     assert r.get_json()["changed"]["name"] == "Skyr naturel"
     assert client.post("/api/products/nope", json={"name": "x"}).status_code == 404
+
+
+# -- search ----------------------------------------------------------------
+
+def test_search_finds_products_and_receipt_texts(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["PROTEINE PASTA 250G", "BANANEN"]),
+               ticket("T1", "2026-12-01T10:00:00", ["PROTEINE PASTA 250G", "PROT.PASTA FUSILLI"])]
+    claude = FakeClaude({"PROTEINE PASTA 250G": ("Proteïnepasta", None, 0.9),
+                         "PROT.PASTA FUSILLI": ("Proteïnepasta", None, 0.9),
+                         "BANANEN": ("Bananen", None, 0.9)})
+    ctl, _, _ = make(tmp_path, tickets, [], claude)
+    ctl.sync()
+    found = ctl.search("proteinepasta")
+    assert [(r["raw"], r["times"]) for r in found] == [("PROTEINE PASTA 250G", 2), ("PROT.PASTA FUSILLI", 1)]
+    assert found[0]["last"].startswith("2026-12-19") and found[0]["unit_price"] == 1.5
+    assert found[0]["stores"] == ["Lidl"]
+    assert [r["raw"] for r in ctl.search("fusilli")] == ["PROT.PASTA FUSILLI"]
+    assert [r["raw"] for r in ctl.search("Banaan")] == ["BANANEN"]
+    assert ctl.search("  ") == []
+    client = create_app(ctl).test_client()
+    data = client.get("/api/search?q=pasta").get_json()
+    assert data["query"] == "pasta" and len(data["results"]) == 2

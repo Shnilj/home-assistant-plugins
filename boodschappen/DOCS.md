@@ -26,6 +26,12 @@ Only tickets from the last `checkoff_days` days (default 2) tick anything off.
 On the first run it imports up to 60 older tickets as history, without ticking
 anything.
 
+## Searching your receipts
+
+The search field at the top of **Tickets** looks through every receipt, by
+product name and by the text as printed. A hit shows that text, how often and
+when you last bought it, the price and the store. Tap it to fix the guess.
+
 ## Fixing a wrong guess
 
 Open a ticket under **Tickets** and tap the line. Pick the right product

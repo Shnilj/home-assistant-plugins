@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 — 2026-12-21
+
+**Search every receipt.** A search field at the top of Tickets finds a
+product by its name or by what the receipt printed, ignoring case, accents,
+spaces and dots ("proteinepasta" finds "PROTEINE PASTA 250G"). Each hit shows
+the receipt text, how often and when it was last bought, the last unit price
+and the store. Tap a hit to fix what it is.
+
 ## 0.3.0 — 2026-12-21
 
 **Fix a wrong guess.** In Tickets, open a ticket and tap a line: pick an

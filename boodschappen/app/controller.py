@@ -18,14 +18,18 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
+import unicodedata
+from difflib import SequenceMatcher
 from datetime import datetime, timedelta
 
 from . import frequency
 from .claude import ClaudeError
 from .homeassistant import HomeAssistantError
 from .lidl import LidlAuthError, LidlError
-from .matching import best, key, list_entry_covers, tidy_name
+from .matching import _same as _same_word
+from .matching import best, key, list_entry_covers, tidy_name, words
 from .receipts import normalize_lidl
 from .store import now
 
@@ -385,6 +389,44 @@ class Controller:
         for pid in [p for p in self.state["products"] if p not in used]:
             del self.state["products"][pid]
 
+    def search(self, query, limit=50):
+        """Every receipt text bought, grouped per product and text, that matches ``query``.
+
+        Matches the product name or the receipt text, ignoring case, accents,
+        spaces and dots ("proteinepasta" finds "PROT. PASTA" only if a word
+        matches, but finds "PROTEINE PASTA" and "Proteïnepasta" outright).
+        """
+        query = " ".join(str(query or "").split())
+        if not query:
+            return []
+        flat = _flat(query)
+        asked = words(query)
+        groups = {}
+        with self._lock:
+            for row in self.store.purchases():
+                name = row.get("product") or ""
+                haystack = name + " " + row["raw"]
+                hit = flat in _flat(name) or flat in _flat(row["raw"])
+                if not hit and asked:
+                    got = words(haystack)
+                    hit = all(any(_near(a, g) for g in got) for a in asked)
+                if not hit:
+                    continue
+                k = (row.get("product_id"), key(row["raw"]))
+                group = groups.setdefault(k, {
+                    "product": name or None, "product_id": row.get("product_id"), "raw": row["raw"],
+                    "times": 0, "last": "", "unit_price": None, "stores": [],
+                })
+                group["times"] += 1
+                if (row.get("date") or "") >= group["last"]:
+                    group["last"] = row.get("date") or ""
+                    group["unit_price"] = row.get("unit_price")
+                store = row.get("store")
+                if store and store not in group["stores"]:
+                    group["stores"].append(store)
+        out = sorted(groups.values(), key=lambda g: g["last"], reverse=True)
+        return out[:limit]
+
     def products(self):
         with self._lock:
             return sorted(
@@ -470,6 +512,19 @@ class Controller:
                                   product_id=alias.get("product"),
                                   confirmed=bool(alias.get("confirmed")), source=alias.get("source")))
             return dict(_receipt_summary(receipt), lines=lines)
+
+
+def _near(a, b):
+    """Same word, a prefix of it, or a near spelling ("banaan" ~ "bananen")."""
+    if _same_word(a, b):
+        return True
+    return min(len(a), len(b)) >= 5 and SequenceMatcher(None, a, b).ratio() >= 0.75
+
+
+def _flat(text):
+    """Lower case, no accents, letters and digits only: 'Proteïne-pasta' -> 'proteinepasta'."""
+    text = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "", text)
 
 
 def _receipt_summary(receipt):
