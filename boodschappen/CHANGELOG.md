@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 — 2026-12-21
+
+**Fix a wrong guess.** In Tickets, open a ticket and tap a line: pick an
+existing product (with search), type a new name, or mark it as *geen
+boodschap*. It holds for every receipt with that line, old ones included, and
+*Vaak gekocht* and `purchases.jsonl` follow at once.
+
+- Rename a product from the same sheet, or by tapping it under *Vaak
+  gekocht*. Renaming it to another product's name merges the two.
+- Products no receipt line points at any more are dropped.
+
 ## 0.2.1 — 2026-12-21
 
 - **Fix: "Delen vanaf je gsm" disappeared** from the Tickets tab as soon as

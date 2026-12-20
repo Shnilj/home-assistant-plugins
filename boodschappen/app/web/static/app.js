@@ -149,8 +149,8 @@
     function line(r) {
       var pct = Math.min(100, Math.round(r.ratio * 100));
       var color = r.ratio >= 1 ? "hs-d1" : "hs-d2";
-      return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(r.name) + "</span>" +
-        '<span class="hs-row-sub">' + r.times + "× · laatst " + esc(day(r.last).replace(/^\S+ /, "")) + "</span></span>" +
+      return '<div class="hs-row"><button class="row-button" type="button" data-rename="' + esc(r.product_id) + '" data-name="' + esc(r.name) + '" aria-label="' + esc(r.name) + ' hernoemen"><span class="hs-row-main"><span class="hs-row-name">' + esc(r.name) + "</span>" +
+        '<span class="hs-row-sub">' + r.times + "× · laatst " + esc(day(r.last).replace(/^\S+ /, "")) + "</span></span></button>" +
         '<span class="hs-meter" aria-hidden="true"><span class="' + color + '" style="width:' + pct + '%"></span></span>' +
         '<span class="hs-row-value" style="width:54px;text-align:right" title="' + r.since + " dagen sinds de laatste keer, gewoonlijk om de " + r.interval + ' dagen">' + r.since + "/" + r.interval + " d</span>" +
         (r.on_list ? '<span class="hs-round" aria-label="Staat al op de lijst" title="Staat al op de lijst">' + TICK + "</span>"
@@ -179,8 +179,9 @@
         var t = ticketCache[r.id];
         detail = t ? '<div class="ticket-lines">' + t.lines.map(function (l) {
           var unsure = l.product && !l.confirmed && l.source !== "raw" ? '<span class="tag-unsure">gok</span>' : "";
-          return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + (l.product ? esc(l.product) : '<span style="color:var(--ink-muted)">Geen boodschap</span>') + unsure + "</span>" +
-            '<span class="hs-row-sub">' + esc(l.raw) + "</span></span><span class=\"hs-row-value\">" + euro(l.amount - (l.discount || 0)) + "</span></div>";
+          return '<div class="hs-row"><button class="row-button" type="button" data-line="' + esc(l.raw) + '" data-pid="' + esc(l.product_id || "") + '" aria-label="' + esc(l.raw) + ' aanpassen">' +
+            '<span class="hs-row-main"><span class="hs-row-name">' + (l.product ? esc(l.product) : '<span style="color:var(--ink-muted)">Geen boodschap</span>') + unsure + "</span>" +
+            '<span class="hs-row-sub">' + esc(l.raw) + "</span></span><span class=\"hs-row-value\">" + euro(l.amount - (l.discount || 0)) + "</span></button></div>";
         }).join("") + "</div>" : '<div class="empty-row">Laden…</div>';
       }
       return '<div class="hs-row"><button class="row-button" type="button" data-ticket="' + esc(r.id) + '" aria-expanded="' + expanded + '">' +
@@ -222,6 +223,7 @@
   // -- events ------------------------------------------------------------
 
   document.addEventListener("click", function (event) {
+    if (event.target.classList && event.target.classList.contains("sheet-backdrop")) { closeSheet(); return; }
     var el = event.target.closest("button");
     if (!el) { return; }
     if (el.hasAttribute("data-view")) {
@@ -247,6 +249,16 @@
         api("GET", "api/receipts/" + encodeURIComponent(id)).then(function (t) { ticketCache[id] = t; render(); })
           .catch(function (err) { toast(err.message); });
       }
+    } else if (el.hasAttribute("data-line")) {
+      openLine(el.getAttribute("data-line"), el.getAttribute("data-pid"));
+    } else if (el.hasAttribute("data-rename")) {
+      openRename(el.getAttribute("data-rename"), el.getAttribute("data-name"));
+    } else if (el.hasAttribute("data-choose")) {
+      relabel(el.getAttribute("data-choose") || null);
+    } else if (el.hasAttribute("data-start-rename")) {
+      openRename(sheet.pid, sheet.name);
+    } else if (el.hasAttribute("data-close-sheet")) {
+      closeSheet();
     } else if (el.hasAttribute("data-pick-receipt")) {
       picker().click();
     } else if (el.hasAttribute("data-copy")) {
@@ -265,6 +277,20 @@
   });
 
   document.addEventListener("submit", function (event) {
+    if (event.target.id === "rename-form") {
+      event.preventDefault();
+      var name = document.getElementById("rename-input").value.trim();
+      if (!name) { return; }
+      act(api("POST", "api/products/" + encodeURIComponent(sheet.pid), { name: name }))
+        .then(function () { ticketCache = {}; closeSheet(); reopenTicket(); toast("Opgeslagen"); });
+      return;
+    }
+    if (event.target.id === "line-form") {
+      event.preventDefault();
+      var typed = document.getElementById("line-input").value.trim();
+      if (typed) { relabel(typed); }
+      return;
+    }
     if (event.target.id !== "add-form") { return; }
     event.preventDefault();
     var input = document.getElementById("add-input");
@@ -272,6 +298,115 @@
     if (!text) { return; }
     input.value = "";
     act(api("POST", "api/items", { summary: text }));
+  });
+
+  // -- the sheet: fixing what a receipt line is, renaming a product ---------
+
+  var sheet = { mode: null, raw: null, pid: null, name: null, query: "" };
+  var productList = [];
+  var lastFocus = null;
+
+  function productName(pid) {
+    var p = productList.filter(function (x) { return x.id === pid; })[0];
+    return p ? p.name : null;
+  }
+
+  function openSheet(html) {
+    lastFocus = document.activeElement;
+    document.getElementById("sheet-panel").innerHTML = html;
+    document.getElementById("sheet").hidden = false;
+    document.body.classList.add("has-sheet");
+    var first = document.querySelector("#sheet-panel input, #sheet-panel button");
+    if (first) { first.focus(); }
+  }
+  function closeSheet() {
+    document.getElementById("sheet").hidden = true;
+    document.body.classList.remove("has-sheet");
+    sheet.mode = null;
+    if (lastFocus && lastFocus.focus) { lastFocus.focus(); }
+  }
+  function reopenTicket() {
+    var id = openTicket;
+    if (!id) { return; }
+    api("GET", "api/receipts/" + encodeURIComponent(id)).then(function (t) { ticketCache[id] = t; render(); });
+  }
+
+  function lineResults() {
+    var q = sheet.query.toLowerCase();
+    var words = q.split(/\s+/).filter(Boolean);
+    var hits = productList.filter(function (p) {
+      var n = p.name.toLowerCase();
+      return words.every(function (w) { return n.indexOf(w) !== -1; });
+    }).slice(0, 8);
+    var exact = productList.some(function (p) { return p.name.toLowerCase() === q.trim(); });
+    var rows = hits.map(function (p) {
+      var current = p.id === sheet.pid;
+      return '<div class="hs-row"><button class="row-button" type="button" data-choose="' + esc(p.name) + '">' +
+        '<span class="hs-row-main"><span class="hs-row-name">' + esc(p.name) + "</span></span>" +
+        (current ? '<span class="hs-row-value">nu</span>' : "") + "</button></div>";
+    });
+    if (q.trim() && !exact) {
+      rows.unshift('<div class="hs-row"><button class="row-button" type="button" data-choose="' + esc(sheet.query.trim()) + '">' +
+        '<span class="hs-row-main"><span class="hs-row-name">Nieuw: ' + esc(sheet.query.trim()) + '</span><span class="hs-row-sub">Maak een nieuw product met deze naam</span></span></button></div>');
+    }
+    return rows.join("") || '<div class="empty-row">Geen producten gevonden. Typ een naam om er een te maken.</div>';
+  }
+
+  function renderLineSheet() {
+    var current = sheet.pid ? productName(sheet.pid) : null;
+    openSheet(
+      '<div class="sheet-head"><div><div class="hs-eyebrow">Ticketregel</div>' +
+      '<h2 id="sheet-title" class="sheet-title">' + esc(sheet.raw) + "</h2>" +
+      '<div class="hs-prompt-sub">Nu: ' + (current ? esc(current) : "geen boodschap") + "</div></div>" +
+      '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
+      '<form id="line-form" class="add-row"><input id="line-input" type="text" autocomplete="off" placeholder="Zoek of typ een productnaam" aria-label="Product zoeken of nieuwe naam" value="' + esc(sheet.query) + '"></form>' +
+      '<div class="hs-group sheet-results" id="line-results">' + lineResults() + "</div>" +
+      '<div class="sheet-actions"><button class="pill-button is-quiet" type="button" data-choose="">Geen boodschap</button>' +
+      (current ? '<button class="text-button" type="button" data-start-rename>Naam van ' + esc(current) + " wijzigen</button>" : "") +
+      '</div><p class="sheet-note">Geldt voor elk ticket met deze regel, ook de oude.</p>'
+    );
+    var field = document.getElementById("line-input");
+    field.addEventListener("input", function () {
+      sheet.query = field.value;
+      document.getElementById("line-results").innerHTML = lineResults();
+    });
+  }
+
+  function openLine(raw, pid) {
+    sheet = { mode: "line", raw: raw, pid: pid || null, name: null, query: "" };
+    api("GET", "api/products").then(function (data) {
+      productList = data.products || [];
+      sheet.name = sheet.pid ? productName(sheet.pid) : null;
+      renderLineSheet();
+    }).catch(function (err) { toast(err.message); });
+  }
+
+  function openRename(pid, name) {
+    sheet = { mode: "rename", raw: sheet.raw, pid: pid, name: name, query: "" };
+    openSheet(
+      '<div class="sheet-head"><div><div class="hs-eyebrow">Product</div>' +
+      '<h2 id="sheet-title" class="sheet-title">' + esc(name) + " hernoemen</h2>" +
+      '<div class="hs-prompt-sub">Kies je de naam van een ander product, dan worden ze samengevoegd.</div></div>' +
+      '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
+      '<form id="rename-form" class="add-row"><input id="rename-input" type="text" autocomplete="off" aria-label="Nieuwe naam" value="' + esc(name) + '">' +
+      '<button class="hs-round is-accent" type="submit" aria-label="Opslaan">' + TICK + "</button></form>"
+    );
+    var field = document.getElementById("rename-input");
+    field.select();
+  }
+
+  function relabel(name) {
+    act(api("POST", "api/lines", { raw: sheet.raw, product: name }))
+      .then(function () {
+        ticketCache = {};
+        closeSheet();
+        reopenTicket();
+        toast(name ? "Onthouden: " + name : "Onthouden: geen boodschap");
+      });
+  }
+
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && !document.getElementById("sheet").hidden) { closeSheet(); }
   });
 
   var input = null;

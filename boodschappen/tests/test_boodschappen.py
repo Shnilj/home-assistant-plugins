@@ -515,3 +515,57 @@ def test_upload_key_is_made_once(tmp_path):
     first = upload_key("", path)
     assert first and upload_key("", path) == first
     assert upload_key("eigen", path) == "eigen"
+
+
+# -- fixing guesses --------------------------------------------------------
+
+def test_relabel_applies_to_history_and_clears_questions(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["BIO HAVERDR."]),
+               ticket("T1", "2026-11-01T10:00:00", ["BIO HAVERDR."])]
+    claude = FakeClaude({"BIO HAVERDR.": ("Havermelk", "havermelk", 0.6)})
+    ctl, _, _ = make(tmp_path, tickets, ["havermelk"], claude)
+    ctl.sync()
+    assert ctl.state["questions"]
+    ctl.relabel("BIO HAVERDR.", "Haverdrank")
+    assert ctl.state["questions"] == []
+    names = {p["name"] for p in ctl.products()}
+    assert "Haverdrank" in names and "Havermelk" not in names  # unused product dropped
+    with open(ctl.store.purchases_path, encoding="utf-8") as handle:
+        rows = [json.loads(l) for l in handle]
+    assert [r["product"] for r in rows] == ["Haverdrank", "Haverdrank"]
+    ctl.relabel("BIO HAVERDR.", None)
+    assert ctl.receipt_detail("T1")["lines"][0]["product"] is None
+    with pytest.raises(ValueError):
+        ctl.relabel(" ", "x")
+
+
+def test_rename_and_merge_products(tmp_path):
+    ctl, _, _ = make(tmp_path, [], [])
+    a = ctl.store.product("Skyr")
+    b = ctl.store.product("Skyr yoghurt")
+    ctl.state["aliases"]["SKYR"] = {"product": a, "source": "ai", "confirmed": False}
+    ctl.state["aliases"]["SKYR YOGHURT"] = {"product": b, "source": "ai", "confirmed": False}
+    assert ctl.rename_product(a, "Skyr naturel")["name"] == "Skyr naturel"
+    merged = ctl.rename_product(a, "skyr YOGHURT")
+    assert merged["product_id"] == b
+    assert a not in ctl.state["products"]
+    assert ctl.state["aliases"]["SKYR"]["product"] == b
+    with pytest.raises(NotFound):
+        ctl.rename_product("nope", "x")
+    with pytest.raises(ValueError):
+        ctl.rename_product(b, "  ")
+
+
+def test_fix_endpoints(tmp_path):
+    ctl, _, _ = shared(tmp_path)
+    ctl.ingest(JPEG, "image/jpeg")
+    client = create_app(ctl, {"port": 8094, "token": "k"}).test_client()
+    products = client.get("/api/products").get_json()["products"]
+    assert [p["name"] for p in products] == ["Bananen", "Skyr"]
+    r = client.post("/api/lines", json={"raw": "SKYR YOGHURT", "product": "Skyr yoghurt"})
+    assert r.status_code == 200 and r.get_json()["changed"]["product"] == "Skyr yoghurt"
+    assert r.get_json()["upload"]["token"] == "k"
+    pid = r.get_json()["changed"]["product_id"]
+    r = client.post("/api/products/" + pid, json={"name": "Skyr naturel"})
+    assert r.get_json()["changed"]["name"] == "Skyr naturel"
+    assert client.post("/api/products/nope", json={"name": "x"}).status_code == 404

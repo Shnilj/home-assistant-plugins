@@ -101,3 +101,19 @@ main { max-width: 560px; margin: 0 auto; padding: 14px var(--space-4) var(--spac
   position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(var(--tabbar-height) + 12px + env(safe-area-inset-bottom, 0px));
   background: var(--ink); color: var(--surface); padding: 10px 16px; border-radius: var(--radius-full); font-size: 14px; font-weight: 500; z-index: 10; max-width: calc(100% - 32px);
 }
+
+/* sheet */
+.sheet { position: fixed; inset: 0; z-index: 20; display: flex; align-items: flex-end; justify-content: center; }
+.sheet-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.4); }
+.sheet-panel {
+  position: relative; width: 100%; max-width: 560px; max-height: 88vh; overflow-y: auto;
+  background: var(--ground); border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+  padding: var(--space-4) var(--space-4) calc(var(--space-6) + env(safe-area-inset-bottom, 0px));
+  display: flex; flex-direction: column; gap: var(--space-3);
+}
+.sheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
+.sheet-title { margin: 2px 0 2px; font-size: 17px; line-height: 22px; font-weight: 700; overflow-wrap: anywhere; }
+.sheet-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); flex-wrap: wrap; }
+.sheet-note { margin: 0; font-size: 13px; color: var(--ink-muted); }
+.sheet-results .row-button { min-height: 44px; }
+body.has-sheet { overflow: hidden; }

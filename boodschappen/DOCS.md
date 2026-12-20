@@ -26,6 +26,15 @@ Only tickets from the last `checkoff_days` days (default 2) tick anything off.
 On the first run it imports up to 60 older tickets as history, without ticking
 anything.
 
+## Fixing a wrong guess
+
+Open a ticket under **Tickets** and tap the line. Pick the right product
+(search as you type), type a new name, or choose *Geen boodschap* for
+deposits, bags and the like. It holds for every receipt with that text, past
+ones too. *Naam van … wijzigen* renames the product itself; renaming it to
+the name of another product merges the two. Products under *Vaak gekocht*
+can be tapped to rename them as well.
+
 ## Sharing a receipt
 
 **From the panel:** the receipt button next to "Iets toevoegen", or *Ticket

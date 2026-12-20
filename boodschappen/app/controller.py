@@ -329,6 +329,69 @@ class Controller:
             self.store.rebuild_purchases()
             self.store.save()
 
+    def relabel(self, raw, name):
+        """Say what a receipt text is: a product name (existing or new), or None for "not a grocery".
+
+        Holds for every receipt with that text, past ones included.
+        """
+        raw = " ".join(str(raw or "").split())
+        if not raw:
+            raise ValueError("Geen ticketregel opgegeven.")
+        with self._lock:
+            name = " ".join(str(name or "").split()) or None
+            pid = self.store.product(name) if name else None
+            self._set_alias(raw, pid, "user", confirmed=True)
+            rejected = self.state["rejected"].get(key(raw))
+            if pid and rejected and pid in rejected:
+                rejected.remove(pid)
+            self.state["questions"] = [q for q in self.state["questions"] if key(q["raw"]) != key(raw)]
+            self.store.log("%s is nu %s" % (raw, name or "geen boodschap"))
+            self._forget_unused_products()
+            self.store.rebuild_purchases()
+            self.store.save()
+            return {"raw": raw, "product_id": pid, "product": name}
+
+    def rename_product(self, pid, name):
+        """Rename a product; renaming it to another product's name merges the two."""
+        name = " ".join(str(name or "").split())
+        if not name:
+            raise ValueError("Een product heeft een naam nodig.")
+        with self._lock:
+            products = self.state["products"]
+            if pid not in products:
+                raise NotFound(pid)
+            other = next((p for p, v in products.items() if p != pid and v["name"].lower() == name.lower()), None)
+            if other:
+                for alias in self.state["aliases"].values():
+                    if alias.get("product") == pid:
+                        alias["product"] = other
+                for question in self.state["questions"]:
+                    if question.get("product") == pid:
+                        question["product"] = other
+                del products[pid]
+                self.store.log("%s samengevoegd met %s" % (name, products[other]["name"]))
+                pid = other
+            else:
+                old = products[pid]["name"]
+                products[pid]["name"] = name
+                self.store.log("%s heet nu %s" % (old, name))
+            self.store.rebuild_purchases()
+            self.store.save()
+            return {"product_id": pid, "name": products[pid]["name"]}
+
+    def _forget_unused_products(self):
+        used = {a.get("product") for a in self.state["aliases"].values()}
+        used |= {q.get("product") for q in self.state["questions"]}
+        for pid in [p for p in self.state["products"] if p not in used]:
+            del self.state["products"][pid]
+
+    def products(self):
+        with self._lock:
+            return sorted(
+                ({"id": pid, "name": p["name"]} for pid, p in self.state["products"].items()),
+                key=lambda p: p["name"].lower(),
+            )
+
     def set_done(self, uid, done):
         with self._lock:
             self.ha.set_status(uid, done)
@@ -404,6 +467,7 @@ class Controller:
             for line in receipt.get("lines") or []:
                 alias = self.state["aliases"].get(key(line["raw"])) or {}
                 lines.append(dict(line, product=self.store.product_name(alias.get("product")),
+                                  product_id=alias.get("product"),
                                   confirmed=bool(alias.get("confirmed")), source=alias.get("source")))
             return dict(_receipt_summary(receipt), lines=lines)
 

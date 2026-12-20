@@ -101,6 +101,22 @@ def create_app(controller, upload=None):
     def api_receipt(receipt_id):
         return jsonify(controller.receipt_detail(receipt_id))
 
+    @app.get("/api/products")
+    def api_products():
+        return jsonify({"products": controller.products()})
+
+    @app.post("/api/lines")
+    def api_relabel():
+        body = request.get_json(silent=True) or {}
+        result = controller.relabel(body.get("raw"), body.get("product"))
+        return jsonify(dict(view(), changed=result))
+
+    @app.post("/api/products/<pid>")
+    def api_rename(pid):
+        body = request.get_json(silent=True) or {}
+        result = controller.rename_product(pid, body.get("name"))
+        return jsonify(dict(view(), changed=result))
+
     @app.post("/api/sync")
     def api_sync():
         return jsonify(controller.sync())
