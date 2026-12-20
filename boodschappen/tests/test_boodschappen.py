@@ -379,3 +379,15 @@ def test_http_endpoints(tmp_path):
     assert ha.status_of("melk") == "needs_action"
     assert client.get("/api/receipts/nope").status_code == 404
     assert client.get("/api/receipts/T2").get_json()["lines"][0]["product"] == "Halfvolle melk"
+
+
+def test_supervisor_token_falls_back_to_s6_file(tmp_path, monkeypatch):
+    from app.homeassistant import supervisor_token
+    saved = tmp_path / "SUPERVISOR_TOKEN"
+    saved.write_text("from-s6\n")
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
+    assert supervisor_token(str(saved)) == "from-s6"
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "from-env")
+    assert supervisor_token(str(saved)) == "from-env"
+    monkeypatch.delenv("SUPERVISOR_TOKEN")
+    assert supervisor_token(str(tmp_path / "missing")) == ""

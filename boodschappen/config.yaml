@@ -1,5 +1,5 @@
 name: Boodschappen
-version: "0.1.0"
+version: "0.1.1"
 slug: boodschappen
 description: >-
   Reads your Lidl Plus receipts, ticks off what you bought on the Home

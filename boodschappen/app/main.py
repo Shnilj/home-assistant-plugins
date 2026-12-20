@@ -70,8 +70,9 @@ def main():
     log = logging.getLogger("boodschappen")
     controller = build(options)
     log.info(
-        "Boodschappen klaar: lijst %s, Lidl %s, Claude %s, data in %s",
+        "Boodschappen klaar: lijst %s (Supervisor-token %s), Lidl %s, Claude %s, data in %s",
         options["todo_entity"],
+        "aanwezig" if controller.ha.token else "ONTBREEKT",
         "ingesteld" if controller.lidl.configured else "niet ingesteld",
         "aan" if controller.claude.configured else "uit",
         options["data_folder"],

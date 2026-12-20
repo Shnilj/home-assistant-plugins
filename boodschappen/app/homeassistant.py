@@ -16,15 +16,30 @@ LOG = logging.getLogger("boodschappen.ha")
 TIMEOUT = 15
 
 
+S6_TOKEN = "/run/s6/container_environment/SUPERVISOR_TOKEN"
+
+
 class HomeAssistantError(RuntimeError):
     pass
+
+
+def supervisor_token(path=S6_TOKEN):
+    """The token from the environment, else from s6's saved copy of it."""
+    token = os.environ.get("SUPERVISOR_TOKEN", "").strip()
+    if token:
+        return token
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            return handle.read().strip()
+    except OSError:
+        return ""
 
 
 class HomeAssistant:
     def __init__(self, entity_id, base_url="http://supervisor/core/api", token=None, session=None):
         self.entity_id = entity_id
         self.base_url = base_url.rstrip("/")
-        self.token = token if token is not None else os.environ.get("SUPERVISOR_TOKEN", "")
+        self.token = token if token is not None else supervisor_token()
         self.http = session or requests.Session()
 
     def _call(self, service, data, response=False):
@@ -40,6 +55,12 @@ class HomeAssistant:
             )
         except requests.RequestException as err:
             raise HomeAssistantError("Home Assistant is niet bereikbaar: %s" % err) from err
+        if resp.status_code == 401:
+            raise HomeAssistantError(
+                "Home Assistant weigert de add-on (401). %s"
+                % ("Er is geen Supervisor-token." if not self.token else
+                   "Herinstalleer de add-on, zodat homeassistant_api actief wordt.")
+            )
         if resp.status_code >= 300:
             raise HomeAssistantError(
                 "todo.%s op %s gaf %s: %s" % (service, self.entity_id, resp.status_code, resp.text[:200])
