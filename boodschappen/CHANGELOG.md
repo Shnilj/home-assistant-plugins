@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.1 — 2026-12-21
+
+- **Fix: "Delen vanaf je gsm" disappeared** from the Tickets tab as soon as
+  you ticked something or answered a question: only the first load carried
+  the upload address and key. Every answer now does.
+- The sharing card sits right under the Tickets summary instead of at the
+  bottom.
+- Asset URLs carry the add-on version, so an update is never shown with a
+  cached script from the previous one.
+
 ## 0.2.0 — 2026-12-21
 
 **Share a receipt from any store.** Claude reads a receipt image or PDF and it

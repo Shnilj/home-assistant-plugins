@@ -482,6 +482,11 @@ def test_panel_upload(tmp_path):
     assert client.get("/api/state").get_json()["upload"] == {"port": 8094, "token": "k"}
     r = client.post("/api/upload", data={"file": (io.BytesIO(JPEG), "t.jpg")}, content_type="multipart/form-data")
     assert r.status_code == 200 and r.get_json()["ticked"] == 2
+    # every state-returning action keeps the upload details
+    r = client.post("/api/items", json={"summary": "kaas"})
+    assert r.get_json()["upload"] == {"port": 8094, "token": "k"}
+    html = client.get("/").get_data(as_text=True)
+    assert 'static/app.js?v=' in html and 'static/hs.css?v=' in html
 
 
 def test_read_receipt_parses_vision_answer():

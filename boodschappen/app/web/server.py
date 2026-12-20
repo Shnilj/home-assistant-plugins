@@ -13,6 +13,7 @@ import threading
 
 from flask import Flask, jsonify, request, send_from_directory
 
+from .. import VERSION
 from ..claude import ClaudeError
 from ..controller import NotFound
 from ..homeassistant import HomeAssistantError
@@ -65,9 +66,18 @@ def create_app(controller, upload=None):
     app = Flask(__name__, static_folder=None)
     app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD
 
+    def view():
+        return dict(controller.view(), upload={"port": upload.get("port"), "token": upload.get("token")})
+
     @app.get("/")
     def index():
-        return send_from_directory(STATIC, "index.html")
+        # Version the asset URLs so a rebuilt add-on is never shown with a
+        # cached app.js or style.css from the previous one.
+        with open(os.path.join(STATIC, "index.html"), "r", encoding="utf-8") as handle:
+            html = handle.read()
+        for name in ("app.js", "style.css", "hs.css"):
+            html = html.replace('static/%s"' % name, 'static/%s?v=%s"' % (name, VERSION))
+        return html, 200, {"Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-cache"}
 
     @app.get("/static/<path:filename>")
     def static_files(filename):
@@ -79,8 +89,7 @@ def create_app(controller, upload=None):
 
     @app.get("/api/state")
     def api_state():
-        return jsonify(dict(controller.view(), upload={
-            "port": upload.get("port"), "token": upload.get("token")}))
+        return jsonify(view())
 
     @app.post("/api/upload")
     def api_upload():
@@ -103,19 +112,19 @@ def create_app(controller, upload=None):
             controller.add_product(body["product_id"])
         else:
             controller.add(body.get("summary"))
-        return jsonify(controller.view())
+        return jsonify(view())
 
     @app.post("/api/items/<path:uid>/done")
     def api_done(uid):
         body = request.get_json(silent=True) or {}
         controller.set_done(uid, bool(body.get("done", True)))
-        return jsonify(controller.view())
+        return jsonify(view())
 
     @app.post("/api/questions/<path:qid>")
     def api_answer(qid):
         body = request.get_json(silent=True) or {}
         controller.answer(qid, bool(body.get("yes")))
-        return jsonify(controller.view())
+        return jsonify(view())
 
     @app.errorhandler(NotFound)
     def not_found(err):

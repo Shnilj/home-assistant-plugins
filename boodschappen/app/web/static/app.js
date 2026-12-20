@@ -201,9 +201,9 @@
       '<dt>Header</dt><dd><code>Authorization: Bearer ' + esc(up.token) + '</code> <button class="text-button" type="button" data-copy="' + esc(up.token) + '">Kopieer sleutel</button></dd>' +
       "<dt>Body</dt><dd>het gedeelde bestand</dd></dl>" +
       '<p>Gebruik het IP-adres van Home Assistant als je HA via een andere naam opent.</p></div></div>' : "";
-    return notices(true) + status +
+    return notices(true) + status + share +
       '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Ontvangen</span><span>Totaal</span></div><div class="hs-group">' + list + "</div></div>" +
-      share + (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "");
+      (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "");
   }
 
   function render() {
