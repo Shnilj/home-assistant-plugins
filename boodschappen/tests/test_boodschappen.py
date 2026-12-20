@@ -1,0 +1,381 @@
+"""Tests for Boodschappen — temp folders and fakes, no Supervisor, no network."""
+
+import json
+import os
+import sys
+from datetime import date, datetime
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from app import frequency, matching  # noqa: E402
+from app.claude import Claude, ClaudeError  # noqa: E402
+from app.controller import Controller, NotFound  # noqa: E402
+from app.lidl import LidlAuthError, LidlClient  # noqa: E402
+from app.receipts import amount, normalize_lidl  # noqa: E402
+from app.store import Store  # noqa: E402
+from app.web.server import create_app  # noqa: E402
+
+NOW = datetime(2026, 12, 20, 18, 0, 0)
+
+
+# -- fakes -----------------------------------------------------------------
+
+def ticket(tid, when, names):
+    return {
+        "id": tid,
+        "date": when,
+        "totalAmount": "%.2f" % (len(names) * 1.5),
+        "store": {"name": "Lidl", "locality": "Brugge"},
+        "itemsLine": [
+            {"name": n, "currentUnitPrice": "1,50", "quantity": "1", "isWeight": False,
+             "originalAmount": "1,50", "discounts": []}
+            for n in names
+        ],
+    }
+
+
+class FakeLidl:
+    configured = True
+
+    def __init__(self, tickets):
+        self.tickets = tickets  # newest first, like Lidl
+        self.fetched = []
+
+    def tickets_page(self, page):
+        size = 2
+        chunk = self.tickets[(page - 1) * size: page * size]
+        return [{"id": t["id"], "date": t["date"]} for t in chunk], len(self.tickets), size
+
+    def ticket(self, tid):
+        self.fetched.append(tid)
+        return next(t for t in self.tickets if t["id"] == tid)
+
+
+class FakeHA:
+    entity_id = "todo.shopping_list"
+
+    def __init__(self, summaries):
+        self.list = [{"uid": "u%d" % i, "summary": s, "status": "needs_action"} for i, s in enumerate(summaries)]
+
+    def items(self):
+        return [dict(i) for i in self.list]
+
+    def add(self, summary):
+        self.list.append({"uid": "u%d" % len(self.list), "summary": summary, "status": "needs_action"})
+
+    def set_status(self, uid, completed):
+        for item in self.list:
+            if item["uid"] == uid:
+                item["status"] = "completed" if completed else "needs_action"
+
+    def status_of(self, summary):
+        return next(i["status"] for i in self.list if i["summary"] == summary)
+
+
+class FakeClaude:
+    configured = True
+
+    def __init__(self, answers):
+        self.answers = answers
+        self.calls = []
+
+    def map_lines(self, lines, products, open_items, store="Lidl"):
+        self.calls.append(list(lines))
+        out = []
+        for line in lines:
+            if line in self.answers:
+                product, entry, conf = self.answers[line]
+                out.append({"line": line, "product": product,
+                            "list_entry": entry if entry in open_items else None, "confidence": conf})
+        return out
+
+
+def make(tmp_path, tickets, summaries, claude=None):
+    store = Store(str(tmp_path / "config"))
+    lidl, ha = FakeLidl(tickets), FakeHA(summaries)
+    ctl = Controller(store, lidl=lidl, ha=ha, claude=claude, clock=lambda: NOW)
+    return ctl, lidl, ha
+
+
+# -- receipts --------------------------------------------------------------
+
+def test_amount_reads_commas_points_and_thousands():
+    assert amount("2,19") == 2.19
+    assert amount("1.234,50") == 1234.5
+    assert amount(" -0,40 ") == -0.4
+    assert amount(None) == 0.0
+    assert amount("nope") == 0.0
+
+
+def test_normalize_items_line():
+    raw = {"ticket": ticket("T1", "2026-12-19T10:12:00+01:00", ["HALFV. MELK 1L"])}
+    raw["ticket"]["itemsLine"].append({"name": "BANANEN", "currentUnitPrice": "1,79",
+                                       "quantity": "0,812", "isWeight": True, "originalAmount": "1,45",
+                                       "discounts": [{"description": "Lidl Plus", "amount": "-0,20"}]})
+    r = normalize_lidl(raw)
+    assert r["id"] == "T1"
+    assert r["date"] == "2026-12-19T10:12:00"
+    assert r["store_name"] == "Lidl Brugge"
+    assert r["lines"][1] == {"raw": "BANANEN", "quantity": 0.812, "unit": "kg", "unit_price": 1.79,
+                             "amount": 1.45, "discount": 0.2, "article_id": ""}
+
+
+def test_normalize_printed_receipt_skips_weight_lines():
+    html = (
+        '<span class="article" data-art-id="1" data-art-description="KIPFILET" data-unit-price="5.49">KIPFILET 5,49</span>'
+        '<span class="article" data-art-id="2" data-art-description="TOMATEN" data-unit-price="2.99" data-art-quantity="0.5">TOMATEN</span>'
+        '<span class="article" data-art-id="2" data-art-description="TOMATEN" data-unit-price="2.99">0,500 kg x 2,99</span>'
+    )
+    r = normalize_lidl({"id": "T9", "date": "2026-12-01T09:00:00", "htmlPrintedReceipt": html, "totalAmount": 0})
+    assert [l["raw"] for l in r["lines"]] == ["KIPFILET", "TOMATEN"]
+    assert r["lines"][1]["unit"] == "kg"
+    assert r["total"] == 6.99
+
+
+# -- matching --------------------------------------------------------------
+
+def test_words_drop_sizes_and_punctuation():
+    assert matching.words("HALFV. MELK 1L") == ["halfv", "melk"]
+    assert matching.words("Proteïne Repen 4x60g") == ["proteine", "repen"]
+
+
+def test_score_and_list_cover():
+    assert matching.score("HALFV. MELK 1L", "Halfvolle melk") == 1.0
+    assert matching.score("BIO HAVERDR.", "Halfvolle melk") == 0.0
+    assert matching.list_entry_covers("melk", "Halfvolle melk")
+    assert matching.list_entry_covers("platte kaas", "Magere platte kaas")
+    assert not matching.list_entry_covers("havermelk", "Halfvolle melk")
+    assert not matching.list_entry_covers("", "Melk")
+
+
+def test_tidy_name():
+    assert matching.tidy_name("HALFV. MELK 1L") == "Halfv. melk"
+
+
+# -- frequency -------------------------------------------------------------
+
+def test_regulars_need_three_days_and_sort_by_ratio():
+    rows = []
+    for d in ("2026-12-01", "2026-12-07", "2026-12-13"):
+        rows.append({"product_id": "kwark", "product": "Kwark", "date": d + "T10:00:00"})
+    for d in ("2026-12-01", "2026-12-11", "2026-12-18"):
+        rows.append({"product_id": "repen", "product": "Repen", "date": d + "T10:00:00"})
+    rows.append({"product_id": "once", "product": "Once", "date": "2026-12-01T10:00:00"})
+    out = frequency.regulars(rows, today=date(2026, 12, 20))
+    assert [r["product_id"] for r in out] == ["kwark", "repen"]
+    assert out[0]["interval"] == 6 and out[0]["since"] == 7 and out[0]["ratio"] == 1.17
+
+
+# -- controller ------------------------------------------------------------
+
+def test_sync_with_claude_ticks_off_and_asks(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["HALFV. MELK 1L", "BIO HAVERDR.", "STATIEGELD"]),
+               ticket("T1", "2026-11-01T10:00:00", ["BANANEN"])]
+    claude = FakeClaude({
+        "HALFV. MELK 1L": ("Halfvolle melk", "melk", 0.95),
+        "BIO HAVERDR.": ("Havermelk", "havermelk", 0.6),
+        "STATIEGELD": (None, None, 0.9),
+        "BANANEN": ("Bananen", None, 0.99),
+    })
+    ctl, lidl, ha = make(tmp_path, tickets, ["melk", "havermelk", "brood"], claude)
+    assert ctl.sync() == {"new": 2}
+    assert len(claude.calls) == 1  # one batch for all new lines
+    assert ha.status_of("melk") == "completed"
+    assert ha.status_of("havermelk") == "completed"
+    assert ha.status_of("brood") == "needs_action"
+    # unconfirmed AI guesses that ticked something off become questions
+    assert {q["raw"] for q in ctl.state["questions"]} == {"HALFV. MELK 1L", "BIO HAVERDR."}
+    assert ctl.state["aliases"]["STATIEGELD"]["product"] is None
+    # purchases.jsonl has one line per article, named
+    with open(ctl.store.purchases_path, encoding="utf-8") as handle:
+        rows = [json.loads(l) for l in handle]
+    assert {r["product"] for r in rows} == {"Halfvolle melk", "Havermelk", None, "Bananen"}
+    # a second sync fetches nothing new
+    assert ctl.sync() == {"new": 0}
+    assert lidl.fetched == ["T2", "T1"]
+
+
+def test_old_tickets_never_tick_off(tmp_path):
+    tickets = [ticket("T1", "2026-11-01T10:00:00", ["HALFV. MELK 1L"])]
+    claude = FakeClaude({"HALFV. MELK 1L": ("Halfvolle melk", "melk", 0.95)})
+    ctl, _, ha = make(tmp_path, tickets, ["melk"], claude)
+    ctl.sync()
+    assert ha.status_of("melk") == "needs_action"
+    assert ctl.state["questions"] == []
+
+
+def test_answer_no_puts_item_back_and_remembers(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["BIO HAVERDR."])]
+    claude = FakeClaude({"BIO HAVERDR.": ("Havermelk", "havermelk", 0.6)})
+    ctl, _, ha = make(tmp_path, tickets, ["havermelk"], claude)
+    ctl.sync()
+    qid = ctl.state["questions"][0]["id"]
+    ctl.answer(qid, False)
+    assert ha.status_of("havermelk") == "needs_action"
+    alias = ctl.state["aliases"]["BIO HAVERDR."]
+    assert alias["confirmed"] and ctl.store.product_name(alias["product"]) != "Havermelk"
+    assert ctl.state["rejected"]["BIO HAVERDR."]
+    with pytest.raises(NotFound):
+        ctl.answer(qid, True)
+
+
+def test_answer_yes_confirms(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["HALFV. MELK 1L"])]
+    claude = FakeClaude({"HALFV. MELK 1L": ("Halfvolle melk", "melk", 0.95)})
+    ctl, _, ha = make(tmp_path, tickets, ["melk"], claude)
+    ctl.sync()
+    ctl.answer(ctl.state["questions"][0]["id"], True)
+    assert ctl.state["aliases"]["HALFV. MELK 1L"]["confirmed"] is True
+    assert ha.status_of("melk") == "completed"
+    assert ctl.state["questions"] == []
+
+
+def test_confirmed_alias_ticks_off_without_asking(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["HALFV. MELK 1L"])]
+    ctl, _, ha = make(tmp_path, tickets, ["melk"])
+    pid = ctl.store.product("Halfvolle melk")
+    ctl.state["aliases"]["HALFV. MELK 1L"] = {"product": pid, "source": "user", "confirmed": True}
+    ctl.sync()
+    assert ha.status_of("melk") == "completed"
+    assert ctl.state["questions"] == []
+
+
+def test_without_claude_words_or_raw_names(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["HALFV. MELK 1L", "WC PAPIER 8ROL"])]
+    ctl, _, ha = make(tmp_path, tickets, ["Halfvolle melk", "brood"])
+    ctl.store.product("Halfvolle melk")
+    ctl.sync()
+    assert ha.status_of("Halfvolle melk") == "completed"
+    names = {p["name"] for p in ctl.state["products"].values()}
+    assert "Wc papier 8rol" in names or any(n.lower().startswith("wc papier") for n in names)
+
+
+def test_claude_failure_falls_back(tmp_path):
+    class Broken(FakeClaude):
+        def map_lines(self, *a, **k):
+            raise ClaudeError("kapot")
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["BANANEN"])]
+    ctl, _, _ = make(tmp_path, tickets, [], Broken({}))
+    assert ctl.sync() == {"new": 1}
+    assert ctl.state["aliases"]["BANANEN"]["source"] == "raw"
+    assert "kapot" in ctl.state["log"][0]["text"]
+
+
+def test_lidl_auth_error_is_reported(tmp_path):
+    class Refusing(FakeLidl):
+        def tickets_page(self, page):
+            raise LidlAuthError("geweigerd")
+    store = Store(str(tmp_path / "c"))
+    ctl = Controller(store, lidl=Refusing([]), ha=FakeHA([]), clock=lambda: NOW)
+    assert ctl.sync()["error"] == "geweigerd"
+    assert ctl.status["lidl"] == "auth"
+
+
+def test_view_and_regulars(tmp_path):
+    days = ["2026-12-18", "2026-12-12", "2026-12-06", "2026-11-30"]
+    tickets = [ticket("T%d" % i, d + "T10:00:00", ["KWARK MAGER"]) for i, d in enumerate(days)]
+    claude = FakeClaude({"KWARK MAGER": ("Magere platte kaas", None, 0.9)})
+    ctl, _, ha = make(tmp_path, tickets, ["brood"], claude)
+    ctl.sync()
+    v = ctl.view()
+    assert v["summary"]["open"] == 1
+    assert v["regulars"][0]["name"] == "Magere platte kaas"
+    assert v["regulars"][0]["interval"] == 6
+    assert v["regulars"][0]["on_list"] is False
+    pid = v["regulars"][0]["product_id"]
+    ctl.add_product(pid)
+    assert ctl.view()["regulars"][0]["on_list"] is True
+    detail = ctl.receipt_detail("T0")
+    assert detail["lines"][0]["product"] == "Magere platte kaas"
+
+
+# -- lidl client -----------------------------------------------------------
+
+class FakeResponse:
+    def __init__(self, status, body):
+        self.status_code = status
+        self._body = body
+
+    def json(self):
+        return self._body
+
+
+class FakeSession:
+    def __init__(self):
+        self.posts = []
+        self.gets = []
+
+    def post(self, url, **kw):
+        self.posts.append(kw["data"]["refresh_token"])
+        n = len(self.posts)
+        return FakeResponse(200, {"access_token": "a%d" % n, "expires_in": 600, "refresh_token": "r%d" % n})
+
+    def get(self, url, **kw):
+        self.gets.append((url, kw.get("params")))
+        if url.endswith("/tickets"):
+            return FakeResponse(200, {"tickets": [{"id": "X"}], "totalCount": 1, "size": 25})
+        if "/v3/" in url:
+            return FakeResponse(404, {})
+        return FakeResponse(200, {"id": "X"})
+
+
+def test_lidl_rotates_and_keeps_refresh_token(tmp_path):
+    path = str(tmp_path / "token.json")
+    session = FakeSession()
+    client = LidlClient("seed", token_path=path, session=session)
+    tickets, total, size = client.tickets_page()
+    assert tickets == [{"id": "X"}] and total == 1
+    assert client.ticket("X") == {"id": "X"}  # v3 404 -> v2
+    assert session.posts == ["seed"]
+    saved = json.load(open(path))
+    assert saved == {"seed": "seed", "refresh_token": "r1", "saved": saved["saved"]}
+    # restart with the same option: the rotated token wins
+    again = LidlClient("seed", token_path=path, session=FakeSession())
+    assert again._refresh == "r1"
+    # a new option value wins over the saved one
+    fresh = LidlClient("new-seed", token_path=path, session=FakeSession())
+    assert fresh._refresh == "new-seed"
+
+
+# -- claude client ---------------------------------------------------------
+
+def test_claude_parses_json_and_filters():
+    class S:
+        def post(self, url, **kw):
+            assert kw["headers"]["x-api-key"] == "k"
+            assert kw["json"]["model"] == "m"
+            text = 'Here:\n[{"line": "BANANEN", "product": "Bananen", "list_entry": "bananen", "confidence": 0.9},' \
+                   '{"line": "NOT ASKED", "product": "X"},' \
+                   '{"line": "STATIEGELD", "product": null, "list_entry": "fake", "confidence": "x"}]'
+            return FakeResponse(200, {"content": [{"type": "text", "text": text}]})
+    out = Claude("k", "m", session=S()).map_lines(["BANANEN", "STATIEGELD"], ["Bananen"], ["bananen"])
+    assert out == [
+        {"line": "BANANEN", "product": "Bananen", "list_entry": "bananen", "confidence": 0.9},
+        {"line": "STATIEGELD", "product": None, "list_entry": None, "confidence": 0.0},
+    ]
+
+
+# -- http ------------------------------------------------------------------
+
+def test_http_endpoints(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["HALFV. MELK 1L"])]
+    claude = FakeClaude({"HALFV. MELK 1L": ("Halfvolle melk", "melk", 0.95)})
+    ctl, _, ha = make(tmp_path, tickets, ["melk"], claude)
+    client = create_app(ctl).test_client()
+    assert client.get("/").status_code == 200
+    assert client.get("/static/app.js").status_code == 200
+    assert client.post("/api/sync").get_json() == {"new": 1}
+    state = client.get("/api/state").get_json()
+    assert state["question"]["raw"] == "HALFV. MELK 1L"
+    assert state["summary"]["by_ticket"] == 1
+    r = client.post("/api/questions/" + state["question"]["id"], json={"yes": True})
+    assert r.status_code == 200 and r.get_json()["question"] is None
+    assert client.post("/api/items", json={"summary": "  kaas "}).status_code == 200
+    assert ha.list[-1]["summary"] == "kaas"
+    assert client.post("/api/items", json={"summary": " "}).status_code == 400
+    assert client.post("/api/items/u0/done", json={"done": False}).status_code == 200
+    assert ha.status_of("melk") == "needs_action"
+    assert client.get("/api/receipts/nope").status_code == 404
+    assert client.get("/api/receipts/T2").get_json()["lines"][0]["product"] == "Halfvolle melk"

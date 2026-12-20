@@ -1,0 +1,47 @@
+name: Boodschappen
+version: "0.1.0"
+slug: boodschappen
+description: >-
+  Reads your Lidl Plus receipts, ticks off what you bought on the Home
+  Assistant shopping list, and learns what you buy regularly.
+url: https://github.com/Shnilj/home-assistant-plugins/tree/main/boodschappen
+codenotary: shniljj@gmail.com
+arch:
+  - aarch64
+  - amd64
+  - armv7
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8095
+panel_icon: mdi:cart-check
+panel_title: Boodschappen
+# Calls todo.get_items / add_item / update_item through the Supervisor proxy.
+homeassistant_api: true
+# Receipts, purchases.jsonl and boodschappen.json live in the add-on's own,
+# user-visible folder (/addon_configs/<slug>_boodschappen/ on the host).
+map:
+  - addon_config:rw
+options:
+  log_level: info
+  todo_entity: todo.shopping_list
+  lidl_refresh_token: ""
+  lidl_country: BE
+  lidl_language: nl
+  lidl_app_version: 16.45.5
+  anthropic_api_key: ""
+  claude_model: claude-haiku-5-5
+  poll_minutes: 60
+  checkoff_days: 2
+schema:
+  log_level: list(debug|info|warning|error)
+  todo_entity: match(^todo\.[a-z0-9_]+$)
+  lidl_refresh_token: password?
+  lidl_country: match(^[A-Z]{2}$)
+  lidl_language: match(^[a-z]{2}$)
+  lidl_app_version: str
+  anthropic_api_key: password?
+  claude_model: str
+  poll_minutes: int(15,1440)
+  checkoff_days: int(0,14)

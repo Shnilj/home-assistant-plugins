@@ -1,0 +1,37 @@
+---
+configuration:
+  log_level:
+    name: Log level
+    description: How much Boodschappen writes to the add-on log.
+  todo_entity:
+    name: Shopping list
+    description: The to-do entity to read and tick off, e.g. todo.shopping_list.
+  lidl_refresh_token:
+    name: Lidl Plus refresh token
+    description: >-
+      Made once on a computer (see the Documentation tab). The add-on keeps
+      the rotated token itself; paste a new one here only if Lidl refuses it.
+  lidl_country:
+    name: Lidl country
+    description: Two-letter country of your Lidl Plus account, e.g. BE.
+  lidl_language:
+    name: Lidl language
+    description: Two-letter language for the Lidl API, e.g. nl.
+  lidl_app_version:
+    name: App version
+    description: Version reported to Lidl. Raise it if Lidl starts refusing.
+  anthropic_api_key:
+    name: Claude API key
+    description: >-
+      Optional. Lets Claude name receipt lines. Without it, word matching and
+      the receipt text are used.
+  claude_model:
+    name: Claude model
+    description: The model that names receipt lines.
+  poll_minutes:
+    name: Check every (minutes)
+    description: How often to look for new tickets.
+  checkoff_days:
+    name: Tick off for (days)
+    description: How old a ticket may be and still tick items off the list.
+network: {}

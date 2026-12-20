@@ -1,0 +1,60 @@
+/* Add-on huisstijl — componentklassen.
+   Leest de tokens als CSS-variabelen (--ground, --surface, --ink, …).
+   De add-ons kopiëren dit bestand naast hun eigen tokens-blok. */
+
+.hs-screen { background: var(--ground); color: var(--ink); font-family: var(--font-sans, Inter, system-ui, sans-serif); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased; }
+
+/* Samenvattingskaart */
+.hs-summary { background: var(--surface); border-radius: var(--radius-xl, 18px); padding: var(--space-4, 16px); display: flex; flex-direction: column; gap: 14px; }
+.hs-summary-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.hs-eyebrow { font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: .3px; text-transform: uppercase; color: var(--ink-muted); }
+.hs-figure { display: flex; align-items: baseline; gap: 6px; }
+.hs-figure-n { font-size: 40px; line-height: 46px; font-weight: 800; letter-spacing: -1.5px; }
+.hs-figure-label { font-size: 15px; font-weight: 500; color: var(--ink-muted); }
+.hs-ring-track { stroke: var(--hairline); }
+.hs-ring-fill { stroke: var(--ink); }
+.hs-ring-text { fill: var(--ink); font: 700 13px var(--font-sans, Inter, sans-serif); }
+.hs-stack { display: flex; gap: 3px; height: 8px; }
+.hs-stack > span { border-radius: 4px; }
+.hs-legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--ink-muted); }
+.hs-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.hs-legend b { font-weight: 700; color: var(--ink); }
+.hs-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.hs-d1 { background: var(--data-1); } .hs-d2 { background: var(--data-2); } .hs-d3 { background: var(--data-3); }
+
+/* Segmented control */
+.hs-segmented { display: flex; background: var(--surface-sunken); border-radius: var(--radius-md, 10px); padding: 3px; height: 36px; box-sizing: border-box; }
+.hs-segmented button { flex: 1; border: 0; border-radius: var(--radius-sm, 8px); background: transparent; color: var(--ink-muted); font: 500 13px var(--font-sans, Inter, sans-serif); cursor: pointer; }
+.hs-segmented button[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 600; box-shadow: var(--shadow-segment, 0 1px 3px rgba(0,0,0,.12)); }
+
+/* Sectie + lijstgroep */
+.hs-section { display: flex; flex-direction: column; gap: 6px; }
+.hs-section-head { display: flex; justify-content: space-between; padding: 0 4px; }
+.hs-group { background: var(--surface); border-radius: var(--radius-lg, 16px); overflow: hidden; }
+.hs-row { min-height: var(--row-height, 48px); display: flex; align-items: center; gap: 12px; padding: 0 14px; border-top: 1px solid var(--hairline); }
+.hs-row:first-child { border-top: 0; }
+.hs-row-name { flex: 1; min-width: 0; font-size: 16px; line-height: 22px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-row-value { font-size: 14px; font-weight: 600; color: var(--ink-muted); white-space: nowrap; }
+.hs-row.is-done .hs-row-name { color: var(--ink-muted); text-decoration: line-through; }
+.hs-check { width: 22px; height: 22px; flex: none; padding: 0; border-radius: 50%; border: 1.5px solid var(--control); background: transparent; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--on-accent); }
+.hs-check[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.hs-check svg { width: 12px; height: 12px; }
+.hs-check[aria-checked="false"] svg { display: none; }
+.hs-meter { width: 40px; height: 5px; border-radius: 3px; background: var(--hairline); overflow: hidden; display: inline-block; }
+.hs-meter > span { display: block; height: 100%; border-radius: 3px; }
+
+/* Vraagrij (bv. "is dit Havermelk?") */
+.hs-prompt { background: var(--surface); border-radius: var(--radius-lg, 16px); padding: 12px 12px 12px 14px; display: flex; align-items: center; gap: 12px; }
+.hs-prompt-icon { width: 36px; height: 36px; border-radius: 50%; background: var(--ground); display: flex; align-items: center; justify-content: center; flex: none; color: var(--ink); }
+.hs-prompt-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.hs-prompt-title { font-size: 15px; font-weight: 600; }
+.hs-prompt-sub { font-size: 13px; color: var(--ink-muted); }
+.hs-round { width: 40px; height: 40px; border: 0; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; background: var(--surface-sunken); color: var(--ink-muted); flex: none; }
+.hs-round.is-accent { background: var(--accent); color: var(--on-accent); }
+
+/* Tabbalk */
+.hs-tabbar { display: flex; background: var(--surface); border-top: 1px solid var(--surface-sunken); height: var(--tabbar-height, 64px); padding-bottom: env(safe-area-inset-bottom, 0px); }
+.hs-tabbar a, .hs-tabbar button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; background: none; text-decoration: none; font: 600 11px var(--font-sans, Inter, sans-serif); color: var(--ink-muted); cursor: pointer; }
+.hs-tabbar [aria-current="page"] { color: var(--ink); }
+
+.hs-check:focus-visible, .hs-round:focus-visible, .hs-segmented button:focus-visible, .hs-tabbar a:focus-visible, .hs-tabbar button:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }

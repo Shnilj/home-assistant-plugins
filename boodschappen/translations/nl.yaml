@@ -1,0 +1,38 @@
+---
+configuration:
+  log_level:
+    name: Logniveau
+    description: Hoeveel Boodschappen naar het logboek van de add-on schrijft.
+  todo_entity:
+    name: Boodschappenlijst
+    description: De takenlijst om te lezen en af te vinken, bv. todo.shopping_list.
+  lidl_refresh_token:
+    name: Lidl Plus refresh token
+    description: >-
+      Eén keer aangemaakt op een computer (zie het tabblad Documentatie). De
+      add-on bewaart de vernieuwde token zelf; plak hier enkel een nieuwe als
+      Lidl hem weigert.
+  lidl_country:
+    name: Lidl-land
+    description: Landcode van je Lidl Plus-account in twee letters, bv. BE.
+  lidl_language:
+    name: Lidl-taal
+    description: Taalcode voor de Lidl-API in twee letters, bv. nl.
+  lidl_app_version:
+    name: App-versie
+    description: Versie die aan Lidl gemeld wordt. Verhoog ze als Lidl begint te weigeren.
+  anthropic_api_key:
+    name: Claude API-sleutel
+    description: >-
+      Optioneel. Laat Claude ticketlijnen benoemen. Zonder sleutel worden
+      woorden vergeleken en de tickettekst gebruikt.
+  claude_model:
+    name: Claude-model
+    description: Het model dat ticketlijnen benoemt.
+  poll_minutes:
+    name: Kijk elke (minuten)
+    description: Hoe vaak er naar nieuwe tickets gekeken wordt.
+  checkoff_days:
+    name: Afvinken tot (dagen)
+    description: Hoe oud een ticket mag zijn om nog dingen van de lijst af te vinken.
+network: {}

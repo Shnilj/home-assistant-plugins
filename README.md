@@ -38,6 +38,15 @@ and the box inside it. Shelf walls like a row of Kallax units are a grid you
 tap on; search forgives `usbc` vs `USB-C`. Phone-friendly web UI in the
 sidebar; everything lives in one editable JSON file.
 
+### 🛒 [Boodschappen](./boodschappen)
+
+Your **Lidl Plus receipts tick off the shopping list**. Every hour it fetches
+new tickets, works out what each line is (`HALFV. MELK 1L` → *Halfvolle
+melk*, optionally with Claude), and ticks off the matching items on a Home
+Assistant to-do list, asking once when it is guessing. It also learns what you
+buy regularly and shows when it is about time again. Receipts are kept as
+plain JSON plus one `purchases.jsonl`.
+
 ## Installing this repository
 
 1. In Home Assistant go to **Settings → Add-ons → Add-on Store**.

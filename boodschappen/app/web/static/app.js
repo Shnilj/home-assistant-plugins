@@ -1,0 +1,258 @@
+/* Boodschappen UI. Plain JS, no build step. Every URL is relative (ingress). */
+(function () {
+  "use strict";
+
+  var state = null;
+  var view = "list";
+  var openTicket = null;
+  var ticketCache = {};
+
+  var CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
+  var PLUS = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+  var CROSS = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+  var TICK = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"/></svg>';
+  var RECEIPT = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2zM9 8h6M9 12h6"/></svg>';
+  var CHEVRON = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  var DAYS = ["zo", "ma", "di", "wo", "do", "vr", "za"];
+  var MONTHS = ["jan", "feb", "mrt", "apr", "mei", "jun", "jul", "aug", "sep", "okt", "nov", "dec"];
+
+  function esc(value) {
+    return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+  function day(iso) {
+    if (!iso) { return ""; }
+    var d = new Date(String(iso).slice(0, 10) + "T12:00:00");
+    if (isNaN(d)) { return iso; }
+    return DAYS[d.getDay()] + " " + d.getDate() + " " + MONTHS[d.getMonth()];
+  }
+  function euro(n) { return "€ " + Number(n || 0).toFixed(2).replace(".", ","); }
+
+  function api(method, path, body) {
+    return fetch(path, {
+      method: method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined
+    }).then(function (resp) {
+      return resp.json().catch(function () { return {}; }).then(function (data) {
+        if (!resp.ok) { throw new Error(data.error || ("Fout " + resp.status)); }
+        return data;
+      });
+    });
+  }
+
+  var toastTimer = null;
+  function toast(text) {
+    var el = document.getElementById("toast");
+    el.textContent = text;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.hidden = true; }, 3200);
+  }
+
+  function load() {
+    return api("GET", "api/state").then(function (data) { state = data; render(); })
+      .catch(function (err) { toast(err.message); });
+  }
+  function act(promise) {
+    return promise.then(function (data) { if (data && data.summary) { state = data; render(); } })
+      .catch(function (err) { toast(err.message); });
+  }
+
+  // -- pieces ------------------------------------------------------------
+
+  function ring(done, total) {
+    var r = 25, c = 2 * Math.PI * r;
+    var part = total ? Math.max(0, Math.min(1, done / total)) * c : 0;
+    return '<svg width="60" height="60" viewBox="0 0 60 60" role="img" aria-label="' + done + " van " + total + ' gekocht">' +
+      '<circle class="hs-ring-track" cx="30" cy="30" r="25" fill="none" stroke-width="7"/>' +
+      (part ? '<circle class="hs-ring-fill" cx="30" cy="30" r="25" fill="none" stroke-width="7" stroke-linecap="round" stroke-dasharray="' + part.toFixed(1) + " " + c.toFixed(1) + '" transform="rotate(-90 30 30)"/>' : "") +
+      '<text class="hs-ring-text" x="30" y="34" text-anchor="middle">' + done + "/" + total + "</text></svg>";
+  }
+
+  function notices() {
+    var s = state.status, out = "";
+    if (!s.lidl_configured) {
+      out += '<div class="notice is-warning"><h2>Lidl Plus is nog niet gekoppeld</h2><p>Plak een refresh token in de opties van de add-on (Instellingen › Add-ons › Boodschappen › Configuratie). Hoe je er een maakt, staat in de documentatie.</p></div>';
+    } else if (s.lidl === "auth" || s.lidl === "error") {
+      out += '<div class="notice is-warning"><h2>Lidl Plus werkt niet</h2><p>' + esc(s.error) + "</p></div>";
+    }
+    if (!s.list_ok) {
+      out += '<div class="notice is-warning"><h2>De lijst ' + esc(s.entity) + " is niet bereikbaar</h2><p>" + esc(s.error || "Controleer de entiteit in de opties.") + "</p></div>";
+    }
+    return out;
+  }
+
+  function summaryCard() {
+    var s = state.summary, last = s.last_receipt;
+    var parts = [
+      [s.by_ticket, "data-1", "Via ticket"],
+      [s.done - s.by_ticket, "data-2", "Zelf afgevinkt"],
+      [s.open, "data-3", "Open"]
+    ];
+    var bar = s.total ? '<div class="hs-stack" aria-hidden="true">' + parts.filter(function (p) { return p[0] > 0; }).map(function (p) {
+      return '<span class="hs-' + p[1].replace("data-", "d") + '" style="flex:' + p[0] + '"></span>';
+    }).join("") + "</div>" +
+      '<div class="hs-legend">' + parts.filter(function (p) { return p[0] > 0 || p[2] === "Open"; }).map(function (p) {
+        return '<span><i class="hs-dot hs-' + p[1].replace("data-", "d") + '"></i>' + p[2] + " <b>" + p[0] + "</b></span>";
+      }).join("") + "</div>" : "";
+    var foot = last ? '<div class="hs-summary-foot">Laatste ticket: <b>' + esc(last.store) + "</b> · " + esc(day(last.date)) + " · " + last.count + " artikels · " + euro(last.total) + "</div>" : "";
+    return '<section class="hs-summary">' +
+      '<div class="hs-summary-top"><div><div class="hs-eyebrow">Op de lijst</div>' +
+      '<div class="hs-figure"><span class="hs-figure-n">' + s.open + '</span><span class="hs-figure-label">te kopen</span></div></div>' +
+      (s.total ? ring(s.done, s.total) : "") + "</div>" + bar + foot + "</section>";
+  }
+
+  function question() {
+    var q = state.question;
+    if (!q) { return ""; }
+    var more = state.questions > 1 ? " · nog " + (state.questions - 1) : "";
+    return '<div class="hs-prompt"><span class="hs-prompt-icon">' + RECEIPT + "</span>" +
+      '<span class="hs-prompt-text"><span class="hs-prompt-title">' + esc(q.raw) + "</span>" +
+      '<span class="hs-prompt-sub">Is dit ' + esc(q.product_name) + "? Afgevinkt: " + esc(q.summary) + esc(more) + "</span></span>" +
+      '<button class="hs-round" type="button" data-answer="no" data-q="' + esc(q.id) + '" aria-label="Nee, terug op de lijst">' + CROSS + "</button>" +
+      '<button class="hs-round is-accent" type="button" data-answer="yes" data-q="' + esc(q.id) + '" aria-label="Ja, onthouden">' + TICK + "</button></div>";
+  }
+
+  function row(item, done) {
+    var sub = done && item.raw ? '<span class="hs-row-sub">' + esc(item.raw) + (item.date ? " · " + esc(day(item.date)) : "") + "</span>" : "";
+    return '<div class="hs-row' + (done ? " is-done" : "") + '">' +
+      '<button class="hs-check" type="button" role="checkbox" aria-checked="' + (done ? "true" : "false") + '" data-uid="' + esc(item.uid) + '" aria-label="' + esc(item.summary) + (done ? " terugzetten" : " afvinken") + '">' + CHECK + "</button>" +
+      '<span class="hs-row-main"><span class="hs-row-name">' + esc(item.summary) + "</span>" + sub + "</span></div>";
+  }
+
+  function renderList() {
+    var open = state.open.map(function (i) { return row(i, false); }).join("") || '<div class="empty-row">Niets meer te kopen.</div>';
+    var done = state.done.map(function (i) { return row(i, true); }).join("");
+    return notices() + summaryCard() + question() +
+      '<form class="add-row" id="add-form">' +
+      '<input id="add-input" type="text" autocomplete="off" placeholder="Iets toevoegen" aria-label="Iets toevoegen aan de lijst">' +
+      '<button class="hs-round is-accent" type="submit" aria-label="Toevoegen">' + PLUS + "</button></form>" +
+      '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Te kopen</span><span>' + state.open.length + "</span></div>" +
+      '<div class="hs-group">' + open + "</div></div>" +
+      (done ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Gekocht</span><span>Tik om terug te zetten</span></div><div class="hs-group">' + done + "</div></div>" : "");
+  }
+
+  function renderRegulars() {
+    var regs = state.regulars;
+    if (!regs.length) {
+      return '<div class="notice"><h2>Nog te weinig tickets</h2><p>Iets komt hier zodra het op minstens drie verschillende dagen op een ticket stond. Zo zie je wat je geregeld koopt, en of het weer tijd is.</p></div>';
+    }
+    var due = regs.filter(function (r) { return r.ratio >= 1; });
+    function line(r) {
+      var pct = Math.min(100, Math.round(r.ratio * 100));
+      var color = r.ratio >= 1 ? "hs-d1" : "hs-d2";
+      return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(r.name) + "</span>" +
+        '<span class="hs-row-sub">' + r.times + "× · laatst " + esc(day(r.last).replace(/^\S+ /, "")) + "</span></span>" +
+        '<span class="hs-meter" aria-hidden="true"><span class="' + color + '" style="width:' + pct + '%"></span></span>' +
+        '<span class="hs-row-value" style="width:54px;text-align:right" title="' + r.since + " dagen sinds de laatste keer, gewoonlijk om de " + r.interval + ' dagen">' + r.since + "/" + r.interval + " d</span>" +
+        (r.on_list ? '<span class="hs-round" aria-label="Staat al op de lijst" title="Staat al op de lijst">' + TICK + "</span>"
+          : '<button class="hs-round" type="button" data-add-product="' + esc(r.product_id) + '" aria-label="' + esc(r.name) + ' op de lijst zetten">' + PLUS + "</button>") +
+        "</div>";
+    }
+    return '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Vaak gekocht</div>' +
+      '<div class="hs-figure"><span class="hs-figure-n">' + due.length + '</span><span class="hs-figure-label">is weer tijd</span></div></div></div>' +
+      '<div class="hs-summary-foot">De balk toont hoe lang het geleden is, gemeten aan hoe vaak je het gewoonlijk koopt. Oranje: meer dan gewoonlijk.</div></section>' +
+      '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Producten</span><span>Dagen / gewoonlijk</span></div>' +
+      '<div class="hs-group">' + regs.map(line).join("") + "</div></div>";
+  }
+
+  function renderTickets() {
+    var s = state.status;
+    var status = '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Tickets</div>' +
+      '<div class="hs-figure"><span class="hs-figure-n">' + state.receipts.length + '</span><span class="hs-figure-label">recent</span></div></div>' +
+      '<button class="pill-button" type="button" id="sync"' + (s.lidl_configured ? "" : " disabled") + ">Nu ophalen</button></div>" +
+      '<div class="hs-summary-foot">Lidl Plus: <b>' + ({ ok: "verbonden", missing: "niet ingesteld", auth: "token geweigerd", error: "fout", unknown: "nog niet geprobeerd" }[s.lidl] || esc(s.lidl)) + "</b> · Claude: <b>" + (s.ai ? "aan" : "uit") + "</b>" +
+      (s.last_sync ? " · opgehaald " + esc(day(s.last_sync)) + " " + esc(String(s.last_sync).slice(11, 16)) : "") + "</div></section>";
+    var list = state.receipts.map(function (r) {
+      var expanded = openTicket === r.id;
+      var detail = "";
+      if (expanded) {
+        var t = ticketCache[r.id];
+        detail = t ? '<div class="ticket-lines">' + t.lines.map(function (l) {
+          var unsure = l.product && !l.confirmed && l.source !== "raw" ? '<span class="tag-unsure">gok</span>' : "";
+          return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + (l.product ? esc(l.product) : '<span style="color:var(--ink-muted)">Geen boodschap</span>') + unsure + "</span>" +
+            '<span class="hs-row-sub">' + esc(l.raw) + "</span></span><span class=\"hs-row-value\">" + euro(l.amount - (l.discount || 0)) + "</span></div>";
+        }).join("") + "</div>" : '<div class="empty-row">Laden…</div>';
+      }
+      return '<div class="hs-row"><button class="row-button" type="button" data-ticket="' + esc(r.id) + '" aria-expanded="' + expanded + '">' +
+        '<span class="hs-row-main"><span class="hs-row-name">' + esc(day(r.date)) + "</span>" +
+        '<span class="hs-row-sub">' + esc(r.store_name || r.store) + " · " + r.count + " artikels</span></span>" +
+        '<span class="hs-row-value">' + euro(r.total) + "</span>" + CHEVRON + "</button></div>" + detail;
+    }).join("") || '<div class="empty-row">Nog geen tickets.</div>';
+    var log = (s.log || []).map(function (e) {
+      return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name" style="font-size:14px;font-weight:500">' + esc(e.text) + '</span><span class="hs-row-sub">' + esc(day(e.at)) + " " + esc(String(e.at).slice(11, 16)) + "</span></span></div>";
+    }).join("");
+    return notices() + status +
+      '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Ontvangen</span><span>Totaal</span></div><div class="hs-group">' + list + "</div></div>" +
+      (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "");
+  }
+
+  function render() {
+    if (!state) { return; }
+    document.getElementById("view-list").innerHTML = renderList();
+    document.getElementById("view-regulars").innerHTML = renderRegulars();
+    document.getElementById("view-tickets").innerHTML = renderTickets();
+    ["list", "regulars", "tickets"].forEach(function (name) {
+      document.getElementById("view-" + name).hidden = name !== view;
+    });
+    document.querySelectorAll(".hs-tabbar [data-view]").forEach(function (b) {
+      if (b.getAttribute("data-view") === view) { b.setAttribute("aria-current", "page"); } else { b.removeAttribute("aria-current"); }
+    });
+  }
+
+  // -- events ------------------------------------------------------------
+
+  document.addEventListener("click", function (event) {
+    var el = event.target.closest("button");
+    if (!el) { return; }
+    if (el.hasAttribute("data-view")) {
+      view = el.getAttribute("data-view");
+      render();
+      window.scrollTo(0, 0);
+    } else if (el.hasAttribute("data-uid")) {
+      var done = el.getAttribute("aria-checked") !== "true";
+      el.setAttribute("aria-checked", String(done));
+      act(api("POST", "api/items/" + encodeURIComponent(el.getAttribute("data-uid")) + "/done", { done: done }));
+    } else if (el.hasAttribute("data-answer")) {
+      var yes = el.getAttribute("data-answer") === "yes";
+      act(api("POST", "api/questions/" + encodeURIComponent(el.getAttribute("data-q")), { yes: yes }))
+        .then(function () { toast(yes ? "Onthouden" : "Teruggezet op de lijst"); });
+    } else if (el.hasAttribute("data-add-product")) {
+      act(api("POST", "api/items", { product_id: el.getAttribute("data-add-product") }))
+        .then(function () { toast("Op de lijst gezet"); });
+    } else if (el.hasAttribute("data-ticket")) {
+      var id = el.getAttribute("data-ticket");
+      openTicket = openTicket === id ? null : id;
+      render();
+      if (openTicket && !ticketCache[id]) {
+        api("GET", "api/receipts/" + encodeURIComponent(id)).then(function (t) { ticketCache[id] = t; render(); })
+          .catch(function (err) { toast(err.message); });
+      }
+    } else if (el.id === "sync") {
+      el.disabled = true;
+      el.textContent = "Bezig…";
+      api("POST", "api/sync").then(function (r) {
+        ticketCache = {};
+        toast(r.error ? r.error : (r.new ? r.new + " nieuwe ticket(s)" : "Geen nieuwe tickets"));
+        return load();
+      }).catch(function (err) { toast(err.message); load(); });
+    }
+  });
+
+  document.addEventListener("submit", function (event) {
+    if (event.target.id !== "add-form") { return; }
+    event.preventDefault();
+    var input = document.getElementById("add-input");
+    var text = input.value.trim();
+    if (!text) { return; }
+    input.value = "";
+    act(api("POST", "api/items", { summary: text }));
+  });
+
+  load();
+  setInterval(function () {
+    if (document.visibilityState === "visible" && !document.activeElement.matches("input")) { load(); }
+  }, 30000);
+})();

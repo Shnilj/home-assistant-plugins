@@ -63,6 +63,8 @@ jobs:
             deps: flask==3.0.3 waitress==3.0.0
           - addon: stash
             deps: flask==3.0.3 waitress==3.0.0
+          - addon: boodschappen
+            deps: flask==3.0.3 waitress==3.0.0 requests==2.32.3
     name: test (${{ matrix.addon }})
     steps:
       - uses: actions/checkout@v4
