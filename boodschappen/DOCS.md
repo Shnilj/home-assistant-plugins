@@ -53,6 +53,13 @@ Kassabonnen come from AH's GraphQL API (`posReceiptsPage`,
 `posReceiptDetails`). Bonus discounts are listed per receipt and count as
 saved in Inzichten. The Belgian site is the least tested by those projects.
 
+## Producten
+
+**Producten → Alle producten** lists every product. Search, sort, and tap one
+to rename it, merge it with another, confirm Claude's guess (*Klopt*), mark it
+*geen boodschap*, or move one of its receipt texts elsewhere. *Selecteren*
+merges several at once.
+
 ## Fixing a wrong guess
 
 Open a ticket under **Tickets** and tap the line. Pick the right product

@@ -159,6 +159,184 @@
       (done ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Gekocht</span><span>Tik om terug te zetten</span></div><div class="hs-group">' + done + "</div></div>" : "");
   }
 
+  // -- products: the overview, combining and fixing -----------------------
+
+  var productsMode = "regular";      // "regular" | "all"
+  var allProducts = null;
+  var productQuery = "";
+  var productSort = "times";         // "times" | "name" | "last"
+  var selecting = false;
+  var selected = {};
+
+  function loadProducts() {
+    return api("GET", "api/products/overview").then(function (d) {
+      allProducts = d.products || [];
+      render();
+    }).catch(function (err) { toast(err.message); });
+  }
+  function refreshProducts() {
+    return Promise.all([load(), loadProducts()]);
+  }
+  function selectedIds() { return Object.keys(selected).filter(function (k) { return selected[k]; }); }
+
+  function renderProductsTab() {
+    var seg = '<div class="hs-segmented" role="group" aria-label="Weergave">' +
+      '<button type="button" data-products-mode="regular" aria-pressed="' + (productsMode === "regular") + '">Vaak gekocht</button>' +
+      '<button type="button" data-products-mode="all" aria-pressed="' + (productsMode === "all") + '">Alle producten</button></div>';
+    return seg + (productsMode === "regular" ? renderRegulars() : renderAllProducts());
+  }
+
+  function productMatches(p, q) {
+    if (!q) { return true; }
+    var hay = (p.name + " " + p.texts.map(function (t) { return t.raw; }).join(" ")).toLowerCase()
+      .normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    return q.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/\s+/).filter(Boolean)
+      .every(function (w) { return hay.indexOf(w) !== -1; });
+  }
+
+  function productRowsHtml() {
+    var list = (allProducts || []).filter(function (p) { return productMatches(p, productQuery); });
+    list.sort(function (a, b) {
+      if (productSort === "times") { return b.times - a.times || a.name.localeCompare(b.name); }
+      if (productSort === "last") { return String(b.last || "").localeCompare(String(a.last || "")); }
+      return a.name.localeCompare(b.name);
+    });
+    if (!list.length) { return '<div class="hs-group"><div class="empty-row">Geen producten gevonden.</div></div>'; }
+    return '<div class="hs-group">' + list.map(function (p) {
+      var tag = p.unnamed ? '<span class="tag-unsure">tekst</span>' : p.unsure ? '<span class="tag-unsure">gok</span>' : "";
+      var sub = p.times + "× · " + p.texts.length + (p.texts.length === 1 ? " tickettekst" : " ticketteksten") +
+        (p.last ? " · laatst " + esc(shortDay(p.last)) : "");
+      var main = '<span class="hs-row-main"><span class="hs-row-name">' + esc(p.name) + tag + '</span><span class="hs-row-sub">' + sub + "</span></span>" +
+        (p.unit_price != null ? '<span class="hs-row-value">' + euro(p.unit_price) + "</span>" : "");
+      if (selecting) {
+        var on = !!selected[p.id];
+        return '<div class="hs-row"><button class="hs-check" type="button" role="checkbox" aria-checked="' + on + '" data-select="' + esc(p.id) + '" aria-label="' + esc(p.name) + ' selecteren">' + CHECK + "</button>" + main + "</div>";
+      }
+      return '<div class="hs-row"><button class="row-button" type="button" data-product="' + esc(p.id) + '">' + main + CHEVRON + "</button></div>";
+    }).join("") + "</div>";
+  }
+
+  function renderAllProducts() {
+    if (allProducts === null) { return '<div class="notice"><p>Laden…</p></div>'; }
+    var unnamed = allProducts.filter(function (p) { return p.unnamed; }).length;
+    var unsure = allProducts.filter(function (p) { return p.unsure; }).length;
+    var sorts = [["times", "Vaakst"], ["name", "A–Z"], ["last", "Recent"]].map(function (o) {
+      return '<button type="button" data-product-sort="' + o[0] + '" aria-pressed="' + (productSort === o[0]) + '">' + o[1] + "</button>";
+    }).join("");
+    return '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Alle producten</div>' +
+      '<div class="hs-figure"><span class="hs-figure-n">' + allProducts.length + '</span><span class="hs-figure-label">producten</span></div></div>' +
+      '<button class="pill-button is-quiet" type="button" data-toggle-select>' + (selecting ? "Klaar" : "Selecteren") + "</button></div>" +
+      '<div class="hs-summary-foot">' + (unsure ? "<b>" + unsure + "</b> met een gok van Claude · " : "") + (unnamed ? "<b>" + unnamed + "</b> met enkel de tickettekst · " : "") +
+      "Tik op een product om het te hernoemen, samen te voegen of zijn tickets te bekijken." + (selecting ? " Vink er twee of meer aan om ze samen te voegen." : "") + "</div></section>" +
+      '<form id="product-search-form" class="add-row" role="search"><input id="product-search" type="search" autocomplete="off" placeholder="Zoek een product of tickettekst" aria-label="Zoek een product" value="' + esc(productQuery) + '"></form>' +
+      '<div class="hs-segmented" role="group" aria-label="Sorteren">' + sorts + "</div>" +
+      '<div id="product-rows">' + productRowsHtml() + "</div>";
+  }
+
+  function paintSelectBar() {
+    var bar = document.getElementById("select-bar");
+    var n = selectedIds().length;
+    var show = view === "regulars" && productsMode === "all" && selecting && n > 0;
+    bar.hidden = !show;
+    if (show) {
+      bar.innerHTML = "<span><b>" + n + "</b> geselecteerd</span>" +
+        '<button class="pill-button" type="button" data-merge-selected' + (n < 2 ? " disabled" : "") + ">Samenvoegen</button>";
+    }
+  }
+
+  function productById(id) { return (allProducts || []).filter(function (p) { return p.id === id; })[0]; }
+
+  function openProductSheet(id) {
+    var p = productById(id);
+    if (!p) { return; }
+    sheet = { mode: "product", raw: null, pid: p.id, name: p.name, query: "" };
+    var stats = [p.times + "× gekocht"];
+    if (p.last) { stats.push("laatst " + shortDay(p.last)); }
+    if (p.unit_price != null) { stats.push(euro(p.unit_price)); }
+    if (p.stores.length) { stats.push(p.stores.join(", ")); }
+    openSheet(
+      '<div class="sheet-head"><div><div class="hs-eyebrow">Product</div>' +
+      '<h2 id="sheet-title" class="sheet-title">' + esc(p.name) + "</h2>" +
+      '<div class="hs-prompt-sub">' + esc(stats.join(" · ")) + "</div></div>" +
+      '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
+      '<div class="sheet-actions"><span class="button-row"><button class="pill-button is-quiet" type="button" data-start-rename>Hernoemen</button>' +
+      '<button class="pill-button is-quiet" type="button" data-merge-with>Samenvoegen met…</button></span>' +
+      '<span class="button-row">' + (p.unsure ? '<button class="text-button" type="button" data-confirm-product>Klopt</button>' : "") +
+      '<button class="text-button" type="button" data-not-grocery>Geen boodschap</button></span></div>' +
+      '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Op het ticket als</span><span>Tik om te verplaatsen</span></div><div class="hs-group">' +
+      p.texts.map(function (t) {
+        var tag = t.source === "raw" ? '<span class="tag-unsure">tekst</span>' : !t.confirmed ? '<span class="tag-unsure">gok</span>' : "";
+        return '<div class="hs-row"><button class="row-button" type="button" data-line="' + esc(t.raw) + '" data-pid="' + esc(p.id) + '">' +
+          '<span class="hs-row-main"><span class="hs-row-raw">' + esc(t.raw) + tag + "</span></span>" + CHEVRON + "</button></div>";
+      }).join("") + "</div></div>" +
+      '<p class="sheet-note">Een tickettekst verplaatsen naar een ander product geldt voor al je tickets, ook de oude.</p>'
+    );
+  }
+
+  function openMergeWith() {
+    var me = productById(sheet.pid);
+    var q = "";
+    function rows() {
+      var words = q.toLowerCase().split(/\s+/).filter(Boolean);
+      return (allProducts || []).filter(function (p) {
+        return p.id !== me.id && words.every(function (w) { return p.name.toLowerCase().indexOf(w) !== -1; });
+      }).slice(0, 12).map(function (p) {
+        return '<div class="hs-row"><button class="row-button" type="button" data-merge-target="' + esc(p.id) + '">' +
+          '<span class="hs-row-main"><span class="hs-row-name">' + esc(p.name) + '</span><span class="hs-row-sub">' + p.times + "× gekocht</span></span></button></div>";
+      }).join("") || '<div class="empty-row">Geen ander product gevonden.</div>';
+    }
+    openSheet(
+      '<div class="sheet-head"><div><div class="hs-eyebrow">Samenvoegen</div>' +
+      '<h2 id="sheet-title" class="sheet-title">' + esc(me.name) + " samenvoegen met…</h2></div>" +
+      '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
+      '<form class="add-row" onsubmit="return false"><input id="merge-search" type="search" autocomplete="off" placeholder="Zoek het andere product" aria-label="Zoek het andere product"></form>' +
+      '<div class="hs-group sheet-results" id="merge-results">' + rows() + "</div>"
+    );
+    document.getElementById("merge-search").addEventListener("input", function (e) {
+      q = e.target.value;
+      document.getElementById("merge-results").innerHTML = rows();
+    });
+  }
+
+  function openMergeName(ids) {
+    var names = ids.map(function (id) { return productById(id); }).filter(Boolean);
+    sheet = { mode: "merge", ids: ids };
+    openSheet(
+      '<div class="sheet-head"><div><div class="hs-eyebrow">Samenvoegen</div>' +
+      '<h2 id="sheet-title" class="sheet-title">' + names.length + " producten tot één</h2>" +
+      '<div class="hs-prompt-sub">Kies de naam die blijft, of typ een nieuwe. Al hun ticketteksten gaan mee.</div></div>' +
+      '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
+      '<div class="hs-group">' + names.map(function (p) {
+        return '<div class="hs-row"><button class="row-button" type="button" data-merge-name="' + esc(p.name) + '">' +
+          '<span class="hs-row-main"><span class="hs-row-name">' + esc(p.name) + '</span><span class="hs-row-sub">' + p.times + "× gekocht · " + p.texts.length + " ticketteksten</span></span></button></div>";
+      }).join("") + "</div>" +
+      '<form id="merge-form" class="add-row"><input id="merge-new" type="text" autocomplete="off" placeholder="Of een nieuwe naam" aria-label="Nieuwe naam">' +
+      '<button class="pill-button" type="submit">Samenvoegen</button></form>'
+    );
+  }
+
+  function doMerge(ids, name) {
+    return act(api("POST", "api/products/merge", { ids: ids, name: name })).then(function () {
+      selected = {};
+      selecting = false;
+      ticketCache = {};
+      closeSheet();
+      toast("Samengevoegd tot " + name);
+      return refreshProducts();
+    });
+  }
+
+  function paintProductRows() {
+    var box = document.getElementById("product-rows");
+    if (box) { box.innerHTML = productRowsHtml(); }
+  }
+
+  document.addEventListener("input", function (event) {
+    if (event.target.id !== "product-search") { return; }
+    productQuery = event.target.value.trim();
+    paintProductRows();
+  });
+
   function renderRegulars() {
     var regs = state.regulars;
     if (!regs.length) {
@@ -382,7 +560,8 @@
   function render() {
     if (!state) { return; }
     document.getElementById("view-list").innerHTML = renderList();
-    document.getElementById("view-regulars").innerHTML = renderRegulars();
+    document.getElementById("view-regulars").innerHTML = renderProductsTab();
+    paintSelectBar();
     document.getElementById("view-tickets").innerHTML = renderTickets();
     document.getElementById("view-insights").innerHTML = renderInsights();
     ["list", "regulars", "tickets", "insights"].forEach(function (name) {
@@ -402,6 +581,7 @@
     if (el.hasAttribute("data-view")) {
       view = el.getAttribute("data-view");
       if (view === "insights") { loadInsights(); }
+      if (view === "regulars" && productsMode === "all") { loadProducts(); }
       render();
       window.scrollTo(0, 0);
     } else if (el.hasAttribute("data-uid")) {
@@ -436,6 +616,45 @@
         .catch(function (err) { toast(err.message); });
     } else if (el.hasAttribute("data-lidl-connect")) {
       openLidlSheet();
+    } else if (el.hasAttribute("data-products-mode")) {
+      productsMode = el.getAttribute("data-products-mode");
+      selecting = false; selected = {};
+      if (productsMode === "all") { loadProducts(); }
+      render();
+    } else if (el.hasAttribute("data-product-sort")) {
+      productSort = el.getAttribute("data-product-sort");
+      render();
+    } else if (el.hasAttribute("data-toggle-select")) {
+      selecting = !selecting;
+      if (!selecting) { selected = {}; }
+      render();
+    } else if (el.hasAttribute("data-select")) {
+      var sid = el.getAttribute("data-select");
+      selected[sid] = !selected[sid];
+      el.setAttribute("aria-checked", String(!!selected[sid]));
+      paintSelectBar();
+    } else if (el.hasAttribute("data-merge-selected")) {
+      openMergeName(selectedIds());
+    } else if (el.hasAttribute("data-merge-name")) {
+      doMerge(sheet.ids, el.getAttribute("data-merge-name"));
+    } else if (el.hasAttribute("data-product")) {
+      openProductSheet(el.getAttribute("data-product"));
+    } else if (el.hasAttribute("data-merge-with")) {
+      openMergeWith();
+    } else if (el.hasAttribute("data-merge-target")) {
+      var other = productById(el.getAttribute("data-merge-target"));
+      openMergeName([sheet.pid, other.id]);
+    } else if (el.hasAttribute("data-confirm-product")) {
+      var cpid = sheet.pid, cname = sheet.name;
+      act(api("POST", "api/products/" + encodeURIComponent(cpid) + "/confirm")).then(function () {
+        closeSheet(); toast(cname + ": onthouden"); return refreshProducts();
+      });
+    } else if (el.hasAttribute("data-not-grocery")) {
+      var pid = sheet.pid, pname = sheet.name;
+      if (!window.confirm("Alle ticketteksten van " + pname + " als 'geen boodschap' markeren?")) { return; }
+      act(api("POST", "api/products/" + encodeURIComponent(pid) + "/not-grocery")).then(function () {
+        closeSheet(); toast(pname + " is geen boodschap meer"); return refreshProducts();
+      });
     } else if (el.hasAttribute("data-month")) {
       pickedMonth = el.getAttribute("data-month");
       render();
@@ -472,7 +691,17 @@
       var name = document.getElementById("rename-input").value.trim();
       if (!name) { return; }
       act(api("POST", "api/products/" + encodeURIComponent(sheet.pid), { name: name }))
-        .then(function () { ticketCache = {}; closeSheet(); reopenTicket(); toast("Opgeslagen"); });
+        .then(function () { ticketCache = {}; closeSheet(); reopenTicket(); if (allProducts) { loadProducts(); } toast("Opgeslagen"); });
+      return;
+    }
+    if (event.target.id === "merge-form") {
+      event.preventDefault();
+      var newName = document.getElementById("merge-new").value.trim();
+      if (newName) { doMerge(sheet.ids, newName); }
+      return;
+    }
+    if (event.target.id === "product-search-form") {
+      event.preventDefault();
       return;
     }
     if (event.target.id === "ah-form") {
@@ -676,6 +905,7 @@
         closeSheet();
         reopenTicket();
         if (searchQuery) { runSearch(); }
+        if (allProducts) { loadProducts(); }
         toast(name ? "Onthouden: " + name : "Onthouden: geen boodschap");
       });
   }

@@ -885,3 +885,41 @@ def test_fetch_after_share_keeps_the_fetched_receipt(tmp_path):
     assert "Dubbel ticket opgeruimd" in " ".join(e["text"] for e in ctl.state["log"])
     # and sharing it again now is recognised
     assert ctl.ingest(JPEG + b"x", "image/jpeg")["duplicate"] is True
+
+
+# -- products page ---------------------------------------------------------
+
+def test_products_overview_merge_and_not_grocery(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["SKYR", "SKYR NATUREL", "TASJE"]),
+               ticket("T1", "2026-12-01T10:00:00", ["SKYR"])]
+    claude = FakeClaude({"SKYR": ("Skyr", None, 0.9), "SKYR NATUREL": ("Skyr naturel", None, 0.9),
+                         "TASJE": ("Tasje", None, 0.9)})
+    ctl, _, _ = make(tmp_path, tickets, [], claude)
+    ctl.sync()
+    over = {p["name"]: p for p in ctl.products_overview()}
+    assert over["Skyr"]["times"] == 2 and over["Skyr"]["texts"][0]["raw"] == "SKYR"
+    assert over["Skyr"]["unsure"] is True and over["Skyr"]["last"].startswith("2026-12-19")
+    ids = [over["Skyr"]["id"], over["Skyr naturel"]["id"]]
+    merged = ctl.merge_products(ids, "Skyr naturel")
+    assert merged["product_id"] == over["Skyr naturel"]["id"]
+    over = {p["name"]: p for p in ctl.products_overview()}
+    assert set(over) == {"Skyr naturel", "Tasje"}
+    assert over["Skyr naturel"]["times"] == 3 and over["Skyr naturel"]["unsure"] is False
+    assert ctl.merge_products(ids[1:] + [over["Tasje"]["id"]], "Iets nieuws")["name"] == "Iets nieuws"
+    with pytest.raises(ValueError):
+        ctl.merge_products(ids[:1], "x")
+    with pytest.raises(NotFound):
+        ctl.merge_products(["nope", "nada"], "x")
+    pid = ctl.products_overview()[0]["id"]
+    ctl.relabel("TASJE", "Tasje")
+    tasje = next(p for p in ctl.products_overview() if p["name"] == "Tasje")
+    ctl.state["aliases"]["TASJE"]["confirmed"] = False
+    ctl.confirm_product(tasje["id"])
+    assert next(p for p in ctl.products_overview() if p["name"] == "Tasje")["unsure"] is False
+    ctl.product_not_grocery(tasje["id"])
+    ctl.product_not_grocery(pid)
+    assert ctl.products_overview() == []
+    client = create_app(ctl).test_client()
+    assert client.get("/api/products/overview").get_json() == {"products": []}
+    assert client.post("/api/products/merge", json={"ids": ["a"], "name": "x"}).status_code == 400
+    assert client.post("/api/products/nope/not-grocery").status_code == 404

@@ -659,6 +659,105 @@ class Controller:
         out = sorted(groups.values(), key=lambda g: g["last"], reverse=True)
         return out[:limit]
 
+    def products_overview(self):
+        """Every product with its receipt texts and how it was bought, for the Producten page."""
+        with self._lock:
+            stats = {}
+            for row in self.store.purchases():
+                pid = row.get("product_id")
+                if not pid:
+                    continue
+                st = stats.setdefault(pid, {"times": 0, "last": "", "unit_price": None, "spent": 0.0, "stores": set()})
+                st["times"] += 1
+                st["spent"] += float(row.get("amount") or 0) - float(row.get("discount") or 0)
+                if (row.get("date") or "") >= st["last"]:
+                    st["last"], st["unit_price"] = row.get("date") or "", row.get("unit_price")
+                if row.get("store"):
+                    st["stores"].add(row["store"])
+            texts = {}
+            for raw_key, alias in self.state["aliases"].items():
+                pid = alias.get("product")
+                if pid:
+                    texts.setdefault(pid, []).append({
+                        "raw": raw_key, "source": alias.get("source"), "confirmed": bool(alias.get("confirmed"))})
+            out = []
+            for pid, product in self.state["products"].items():
+                st = stats.get(pid, {})
+                aliases = sorted(texts.get(pid, []), key=lambda t: t["raw"])
+                out.append({
+                    "id": pid, "name": product["name"],
+                    "times": st.get("times", 0), "last": st.get("last") or None,
+                    "unit_price": st.get("unit_price"), "spent": round(st.get("spent", 0.0), 2),
+                    "stores": sorted(st.get("stores", ())), "texts": aliases,
+                    "unsure": any(not t["confirmed"] for t in aliases),
+                    "unnamed": any(t["source"] == "raw" for t in aliases),
+                })
+            out.sort(key=lambda p: p["name"].lower())
+            return out
+
+    def merge_products(self, ids, name):
+        """Fold several products into one called ``name`` (one of them, or a new name)."""
+        ids = [i for i in dict.fromkeys(ids or []) if i]
+        name = " ".join(str(name or "").split())
+        if len(ids) < 2:
+            raise ValueError("Kies minstens twee producten om samen te voegen.")
+        if not name:
+            raise ValueError("Het samengevoegde product heeft een naam nodig.")
+        with self._lock:
+            products = self.state["products"]
+            missing = [i for i in ids if i not in products]
+            if missing:
+                raise NotFound(missing[0])
+            target = next((i for i in ids if products[i]["name"].lower() == name.lower()), None)
+            if target is None:
+                target = next((p for p, v in products.items() if v["name"].lower() == name.lower()), None) or ids[0]
+            products[target]["name"] = name
+            for alias in self.state["aliases"].values():
+                if alias.get("product") in ids:
+                    alias["product"] = target
+                    alias["confirmed"] = True
+                    alias["source"] = "user"
+            for question in self.state["questions"]:
+                if question.get("product") in ids:
+                    question["product"] = target
+            for pid in ids:
+                if pid != target:
+                    products.pop(pid, None)
+            self.store.log("%d producten samengevoegd tot %s" % (len(ids), name))
+            self.store.rebuild_purchases()
+            self.store.save()
+            return {"product_id": target, "name": name}
+
+    def confirm_product(self, pid):
+        """Claude's guesses for this product are right: confirm all its receipt texts."""
+        with self._lock:
+            product = self.state["products"].get(pid)
+            if not product:
+                raise NotFound(pid)
+            for alias in self.state["aliases"].values():
+                if alias.get("product") == pid:
+                    alias["confirmed"] = True
+            self.state["questions"] = [q for q in self.state["questions"] if q.get("product") != pid]
+            self.store.log("%s klopt" % product["name"])
+            self.store.save()
+            return {"product_id": pid}
+
+    def product_not_grocery(self, pid):
+        """Every receipt text of this product becomes "geen boodschap"."""
+        with self._lock:
+            product = self.state["products"].get(pid)
+            if not product:
+                raise NotFound(pid)
+            for alias in self.state["aliases"].values():
+                if alias.get("product") == pid:
+                    alias.update(product=None, confirmed=True, source="user")
+            self.state["questions"] = [q for q in self.state["questions"] if q.get("product") != pid]
+            self.store.log("%s is geen boodschap meer" % product["name"])
+            self._forget_unused_products()
+            self.store.rebuild_purchases()
+            self.store.save()
+            return {"product_id": pid}
+
     def products(self):
         with self._lock:
             return sorted(

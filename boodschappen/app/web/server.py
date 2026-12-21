@@ -136,6 +136,23 @@ def create_app(controller, upload=None):
     def api_search():
         return jsonify({"query": request.args.get("q", ""), "results": controller.search(request.args.get("q"))})
 
+    @app.get("/api/products/overview")
+    def api_products_overview():
+        return jsonify({"products": controller.products_overview()})
+
+    @app.post("/api/products/merge")
+    def api_products_merge():
+        body = request.get_json(silent=True) or {}
+        return jsonify(dict(view(), changed=controller.merge_products(body.get("ids"), body.get("name"))))
+
+    @app.post("/api/products/<pid>/confirm")
+    def api_product_confirm(pid):
+        return jsonify(dict(view(), changed=controller.confirm_product(pid)))
+
+    @app.post("/api/products/<pid>/not-grocery")
+    def api_product_not_grocery(pid):
+        return jsonify(dict(view(), changed=controller.product_not_grocery(pid)))
+
     @app.get("/api/products")
     def api_products():
         return jsonify({"products": controller.products()})

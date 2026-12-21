@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.8.0 — 2026-12-21
+
+**Producten: every product, to go through and tidy.** The *Vaak gekocht* tab
+is now *Producten*, with *Vaak gekocht* and *Alle producten* side by side.
+
+- *Alle producten*: search by name or receipt text, sort by most bought, A–Z
+  or most recent. Each product shows how often it was bought, how many
+  receipt texts point at it, the last price, and a *gok* or *tekst* tag when
+  Claude guessed or only the receipt text is known.
+- Tap a product: rename it, merge it with another, confirm Claude's guess
+  (*Klopt*), mark it *geen boodschap*, or move one of its receipt texts to
+  another product.
+- *Selecteren*: tick two or more products and merge them in one go, keeping
+  one of their names or a new one.
+
 ## 0.7.1 — 2026-12-21
 
 **Fix: a shared receipt and the same one fetched from Lidl or AH were both
