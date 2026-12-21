@@ -36,7 +36,7 @@ from .store import now
 
 LOG = logging.getLogger("boodschappen.controller")
 
-BATCH = 80
+BATCH = 30
 LOGIN_TTL = 30 * 60
 
 
@@ -275,14 +275,57 @@ class Controller:
         answers = []
         if not raws or not (self.claude and self.claude.configured):
             return answers
+        failed, last_error = 0, None
         for start in range(0, len(raws), BATCH):
             try:
                 answers.extend(self.claude.map_lines(raws[start:start + BATCH], names, open_summaries, store_name))
             except ClaudeError as err:
+                failed += 1
+                last_error = err
                 LOG.warning("%s", err)
-                with self._lock:
-                    self.store.log("Claude kon de lijnen niet benoemen: %s" % err)
+        if failed:
+            with self._lock:
+                self.store.log("Claude kon %d van %d groepen regels niet benoemen: %s" % (
+                    failed, (len(raws) + BATCH - 1) // BATCH, last_error))
         return answers
+
+    def rename_unnamed(self):
+        """Ask Claude again for every line that only got its receipt text as a name.
+
+        Those are lines named while Claude was off or failed (source "raw"),
+        never ones the household fixed by hand.
+        """
+        if not (self.claude and self.claude.configured):
+            raise ValueError("Zonder Claude API-key kan ik de regels niet benoemen.")
+        if not self._sync_lock.acquire(blocking=False):
+            return {"busy": True, "renamed": 0}
+        try:
+            self.status["syncing"] = True
+            with self._lock:
+                raws = sorted({r["raw"] for r in self.store.purchases()
+                               if (self.state["aliases"].get(key(r["raw"])) or {}).get("source") == "raw"})
+                names = [p["name"] for pid, p in self.state["products"].items()
+                         if any(a.get("product") == pid and a.get("source") != "raw"
+                                for a in self.state["aliases"].values())]
+            answers = self._ask_claude(raws, names, [], "Lidl")
+            with self._lock:
+                answered = {a["line"] for a in answers}
+                for raw in answered:
+                    self.state["aliases"].pop(key(raw), None)
+                self._apply_names([r for r in raws if r in answered], answers)
+                self._forget_unused_products()
+                self.store.rebuild_purchases()
+                if answered:
+                    self.store.log("%d regels opnieuw benoemd" % len(answered))
+                self.store.save()
+            return {"renamed": len(answered), "left": len(raws) - len(answered)}
+        finally:
+            self.status["syncing"] = False
+            self._sync_lock.release()
+
+    def unnamed_count(self):
+        with self._lock:
+            return sum(1 for a in self.state["aliases"].values() if a.get("source") == "raw")
 
     def _apply_names(self, raws, answers):
         """Give every raw line in ``raws`` an alias. Returns {raw: list_entry} hints. Hold ``_lock``."""
@@ -567,6 +610,7 @@ class Controller:
                     entity=self.ha.entity_id if self.ha else None,
                     list_ok=items is not None,
                     products=len(self.state["products"]),
+                    unnamed=sum(1 for a in self.state["aliases"].values() if a.get("source") == "raw"),
                     log=self.state["log"][:10],
                 ),
             }

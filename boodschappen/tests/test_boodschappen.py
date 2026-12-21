@@ -707,3 +707,50 @@ def test_panel_stays_responsive_during_a_slow_sync(tmp_path):
     gate.set()
     worker.join(5)
     assert ctl.store.receipts()
+
+
+# -- robust naming ---------------------------------------------------------
+
+def test_claude_salvages_a_cut_off_list_and_splits_on_max_tokens():
+    calls = []
+
+    class S:
+        def post(self, url, **kw):
+            prompt = kw["json"]["messages"][0]["content"]
+            asked = [l[2:] for l in prompt.split("Receipt lines from Lidl:\n")[1].split("\n\nFor every")[0].split("\n")]
+            calls.append(asked)
+            if len(asked) > 2:
+                return FakeResponse(200, {"stop_reason": "max_tokens", "content": [{"type": "text", "text": "[{\"line\": \"A\""}]})
+            body = ",".join('{"line": "%s", "product": "P%s", "list_entry": null, "confidence": 0.9}' % (l, l) for l in asked)
+            # the second half comes back cut off after its first object
+            text = "[" + body + "]" if asked[0] == "A" else "[" + body.split("},")[0] + "}, {\"line\": \"D"
+            return FakeResponse(200, {"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]})
+
+    out = Claude("k", session=S()).map_lines(["A", "B", "C", "D"], [], [])
+    assert [o["line"] for o in out] == ["A", "B", "C"]
+    assert calls[0] == ["A", "B", "C", "D"] and calls[1] == ["A", "B"]
+
+
+def test_rename_unnamed_retries_raw_lines(tmp_path):
+    class Flaky(FakeClaude):
+        broken = True
+
+        def map_lines(self, lines, products, open_items, store="Lidl"):
+            if self.broken:
+                raise ClaudeError("Claude gaf geen JSON-lijst terug.")
+            return super().map_lines(lines, products, open_items, store)
+
+    claude = Flaky({"HALFV. MELK 1L": ("Halfvolle melk", None, 0.9), "BANANEN": ("Bananen", None, 0.9)})
+    tickets = [ticket("T1", "2026-11-01T10:00:00", ["HALFV. MELK 1L", "BANANEN"])]
+    ctl, _, _ = make(tmp_path, tickets, [], claude)
+    ctl.sync()
+    assert ctl.unnamed_count() == 2
+    assert "1 groepen" in ctl.state["log"][0]["text"] or "groepen" in ctl.state["log"][0]["text"]
+    # a hand fix is never overwritten
+    ctl.relabel("BANANEN", "Bananen (bio)")
+    claude.broken = False
+    assert ctl.rename_unnamed() == {"renamed": 1, "left": 0}
+    assert ctl.unnamed_count() == 0
+    names = {p["name"] for p in ctl.products()}
+    assert names == {"Halfvolle melk", "Bananen (bio)"}
+    assert create_app(ctl).test_client().get("/api/state").get_json()["status"]["unnamed"] == 0

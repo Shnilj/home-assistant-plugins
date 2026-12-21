@@ -102,6 +102,13 @@ def create_app(controller, upload=None):
     def api_receipt(receipt_id):
         return jsonify(controller.receipt_detail(receipt_id))
 
+    @app.post("/api/rename-unnamed")
+    def api_rename_unnamed():
+        if not controller.claude or not controller.claude.configured:
+            raise ValueError("Zonder Claude API-key kan ik de regels niet benoemen.")
+        threading.Thread(target=controller.rename_unnamed, name="rename", daemon=True).start()
+        return jsonify({"started": True, "lines": controller.unnamed_count()})
+
     @app.post("/api/lidl/login")
     def api_lidl_login():
         return jsonify(controller.lidl_login_start())
@@ -232,6 +239,10 @@ def start_poller(controller, minutes):
         while not stop.is_set():
             try:
                 controller.sync()
+                # Lines that only got their receipt text as a name (Claude was off
+                # or failed) are retried on every round until Claude names them.
+                if controller.claude and controller.claude.configured and controller.unnamed_count():
+                    controller.rename_unnamed()
             except Exception:  # noqa: BLE001 — one bad sync must not end the loop
                 LOG.exception("Synchroniseren mislukt")
             stop.wait(max(5, minutes) * 60)

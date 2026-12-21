@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.2 — 2026-12-21
+
+- **Fix: "Claude gaf geen JSON-lijst terug" on a first import.** Up to 80
+  lines went to Claude at once and its answer could run out of room halfway,
+  leaving a list without its end. Now 30 lines at a time with more room; an
+  answer that still runs out is asked again in two halves, and whatever
+  complete answers a cut-off list holds are kept.
+- **Opnieuw benoemen.** Lines that only got their receipt text as a name,
+  because Claude was off or failed, are retried after every hourly sync, or at
+  once with the button under Tickets. Lines you fixed by hand are left alone.
+- One log line per failed round instead of one per group.
+
 ## 0.6.1 — 2026-12-21
 
 - **Fix: *Koppel* hung after a successful login.** The first sync started

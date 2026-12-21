@@ -90,14 +90,31 @@ def _bullets(values):
 
 
 def _json_array(text):
-    match = re.search(r"\[.*\]", text or "", re.S)
-    if not match:
-        raise ClaudeError("Claude gaf geen JSON-lijst terug.")
-    try:
-        data = json.loads(match.group(0))
-    except ValueError as err:
-        raise ClaudeError("Claude gaf ongeldige JSON terug: %s" % err) from err
-    return [d for d in data if isinstance(d, dict)]
+    """The list of objects in Claude's answer.
+
+    Also salvages a list that was cut off (the answer hit its token limit):
+    every complete ``{...}`` object before the cut is kept.
+    """
+    text = text or ""
+    match = re.search(r"\[.*\]", text, re.S)
+    if match:
+        try:
+            data = json.loads(match.group(0))
+            return [d for d in data if isinstance(d, dict)]
+        except ValueError:
+            pass
+    salvaged = []
+    for chunk in re.findall(r"\{[^{}]*\}", text):
+        try:
+            item = json.loads(chunk)
+        except ValueError:
+            continue
+        if isinstance(item, dict):
+            salvaged.append(item)
+    if salvaged:
+        return salvaged
+    LOG.warning("Claude answered without a usable JSON list: %r", text[:300])
+    raise ClaudeError("Claude gaf geen JSON-lijst terug.")
 
 
 class Claude:
@@ -105,6 +122,7 @@ class Claude:
         self.api_key = api_key
         self.model = model or "claude-haiku-5-5"
         self.http = session or requests.Session()
+        self.last_stop = None
 
     @property
     def configured(self):
@@ -131,6 +149,7 @@ class Claude:
         if resp.status_code >= 300:
             raise ClaudeError("Claude antwoordde %s: %s" % (resp.status_code, resp.text[:300]))
         body = resp.json()
+        self.last_stop = body.get("stop_reason")
         return "".join(part.get("text", "") for part in body.get("content") or [] if part.get("type") == "text")
 
     def read_receipt(self, data, media_type):
@@ -187,7 +206,12 @@ class Claude:
             store=store,
             lines=_bullets(lines),
         )
-        text = self._ask(prompt, 4000)
+        text = self._ask(prompt, 8000)
+        if self.last_stop == "max_tokens" and len(lines) > 1:
+            # Too many lines for one answer: ask again in two halves.
+            half = len(lines) // 2
+            return (self.map_lines(lines[:half], products, open_items, store)
+                    + self.map_lines(lines[half:], products, open_items, store))
         wanted = set(lines)
         out = []
         for item in _json_array(text):

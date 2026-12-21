@@ -343,7 +343,10 @@
       '<p>Gebruik het IP-adres van Home Assistant als je HA via een andere naam opent.</p></div></div>' : "";
     var search = '<form id="search-form" class="add-row" role="search"><input id="search-input" type="search" autocomplete="off" placeholder="Zoek een product in alle tickets" aria-label="Zoek een product in alle tickets" value="' + esc(searchQuery) + '"></form>' +
       '<div id="search-results">' + searchHtml() + "</div>";
-    return notices(true) + status + search +
+    var unnamed = s.ai && s.unnamed ? '<div class="notice"><h2>' + s.unnamed + (s.unnamed === 1 ? " regel heeft" : " regels hebben") + ' nog geen nette naam</h2>' +
+      "<p>Ze kregen de tekst van het ticket als naam, omdat Claude ze toen niet kon benoemen. Dat wordt elk uur opnieuw geprobeerd, of nu meteen.</p>" +
+      '<div><button class="pill-button" type="button" data-rename-unnamed' + (s.syncing ? " disabled" : "") + ">" + (s.syncing ? "Bezig…" : "Opnieuw benoemen") + "</button></div></div>" : "";
+    return notices(true) + status + unnamed + search +
       '<div id="ticket-list"' + (searchQuery ? " hidden" : "") + ">" + share +
       '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Ontvangen</span><span>Totaal</span></div><div class="hs-group">' + list + "</div></div>" +
       (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "") + "</div>";
@@ -393,6 +396,14 @@
         api("GET", "api/receipts/" + encodeURIComponent(id)).then(function (t) { ticketCache[id] = t; render(); })
           .catch(function (err) { toast(err.message); });
       }
+    } else if (el.hasAttribute("data-rename-unnamed")) {
+      el.disabled = true;
+      el.textContent = "Bezig…";
+      api("POST", "api/rename-unnamed").then(function (r) {
+        toast("Claude benoemt " + r.lines + " regels…");
+        ticketCache = {};
+        [10000, 30000, 60000, 120000].forEach(function (ms) { setTimeout(load, ms); });
+      }).catch(function (err) { toast(err.message); load(); });
     } else if (el.hasAttribute("data-lidl-connect")) {
       openLidlSheet();
     } else if (el.hasAttribute("data-month")) {
