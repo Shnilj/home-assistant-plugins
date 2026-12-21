@@ -1,5 +1,5 @@
 name: Boodschappen
-version: "0.6.0"
+version: "0.6.1"
 slug: boodschappen
 description: >-
   Reads your receipts (Lidl Plus, or any receipt you share from your phone),

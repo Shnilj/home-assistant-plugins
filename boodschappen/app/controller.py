@@ -55,6 +55,7 @@ class Controller:
         self.first_import = first_import
         self.clock = clock
         self._lock = threading.RLock()
+        self._sync_lock = threading.Lock()
         self.status = {"last_sync": None, "error": None, "lidl": "unknown", "syncing": False}
 
     @property
@@ -64,7 +65,15 @@ class Controller:
     # -- sync --------------------------------------------------------------
 
     def sync(self):
-        with self._lock:
+        """Fetch and digest new Lidl tickets.
+
+        The slow parts (Lidl, Claude) run outside ``_lock``, so the panel stays
+        responsive while a first import of 60 tickets is under way. ``_sync_lock``
+        keeps two syncs from running at once.
+        """
+        if not self._sync_lock.acquire(blocking=False):
+            return {"new": 0, "busy": True}
+        try:
             if not self.lidl or not self.lidl.configured:
                 self.status.update(lidl="missing", error=None)
                 return {"new": 0}
@@ -73,38 +82,46 @@ class Controller:
                 fresh = self._fetch_new()
                 self.status["lidl"] = "ok"
             except LidlAuthError as err:
-                self.status.update(lidl="auth", error=str(err), syncing=False)
+                self.status.update(lidl="auth", error=str(err))
                 LOG.warning("%s", err)
                 return {"new": 0, "error": str(err)}
             except LidlError as err:
-                self.status.update(lidl="error", error=str(err), syncing=False)
+                self.status.update(lidl="error", error=str(err))
                 LOG.warning("%s", err)
                 return {"new": 0, "error": str(err)}
             items = self._digest(fresh)
-            self.status.update(last_sync=now(), syncing=False)
+            self.status["last_sync"] = now()
             if self.status.get("lidl") == "ok" and items is not None:
                 self.status["error"] = None
             if fresh:
                 LOG.info("%d nieuwe ticket(s) verwerkt", len(fresh))
             return {"new": len(fresh)}
+        finally:
+            self.status["syncing"] = False
+            self._sync_lock.release()
 
     def _digest(self, fresh):
-        """Name the lines of new receipts, tick off, save. Returns the list items."""
+        """Name the lines of new receipts, tick off, save. Returns the list items.
+
+        Call it without holding ``_lock``: Claude is asked outside the lock.
+        """
         items = self._items_or_none()
         open_summaries = [i["summary"] for i in items or [] if i["status"] == "needs_action"]
-        raws = []
-        for receipt in fresh:
-            for line in receipt.get("lines") or []:
-                if key(line["raw"]) not in self.state["aliases"] and line["raw"] not in raws:
-                    raws.append(line["raw"])
-        hints = {}
+        with self._lock:
+            raws = []
+            for receipt in fresh:
+                for line in receipt.get("lines") or []:
+                    if key(line["raw"]) not in self.state["aliases"] and line["raw"] not in raws:
+                        raws.append(line["raw"])
+            names = [p["name"] for p in self.state["products"].values()]
         store_name = (fresh[0].get("store") if fresh else None) or "Lidl"
-        for start in range(0, len(raws), BATCH):
-            hints.update(self._name_lines(raws[start:start + BATCH], open_summaries, store_name))
-        for receipt in sorted(fresh, key=lambda r: r.get("date") or ""):
-            self._process(receipt, items, hints)
-        self.store.rebuild_purchases()
-        self.store.save()
+        answers = self._ask_claude(raws, names, open_summaries, store_name)
+        with self._lock:
+            hints = self._apply_names(raws, answers)
+            for receipt in sorted(fresh, key=lambda r: r.get("date") or ""):
+                self._process(receipt, items, hints)
+            self.store.rebuild_purchases()
+            self.store.save()
         return items
 
     # -- signing in to Lidl Plus from the panel ----------------------------
@@ -185,7 +202,8 @@ class Controller:
             if keep_image:
                 self.store.save_image(rid, data, media_type)
             before = set(self.state["checked"])
-            self._digest([receipt])
+        self._digest([receipt])
+        with self._lock:
             ticked = len(set(self.state["checked"]) - before)
             self.store.log("Ticket gelezen: %s, %s, %d artikels" % (
                 receipt.get("store_name") or receipt["store"], receipt["date"][:10], len(receipt["lines"])))
@@ -252,32 +270,38 @@ class Controller:
     def _rejected(self, raw, pid):
         return pid in (self.state["rejected"].get(key(raw)) or [])
 
-    def _name_lines(self, raws, open_summaries, store_name):
-        """Give every raw line in ``raws`` an alias. Returns {raw: list_entry} hints."""
-        hints = {}
-        todo = list(raws)
-        if todo and self.claude and self.claude.configured:
-            names = [p["name"] for p in self.state["products"].values()]
+    def _ask_claude(self, raws, names, open_summaries, store_name):
+        """Claude's answers for ``raws``, in batches. No lock held, no state touched."""
+        answers = []
+        if not raws or not (self.claude and self.claude.configured):
+            return answers
+        for start in range(0, len(raws), BATCH):
             try:
-                answers = self.claude.map_lines(todo, names, open_summaries, store_name)
+                answers.extend(self.claude.map_lines(raws[start:start + BATCH], names, open_summaries, store_name))
             except ClaudeError as err:
                 LOG.warning("%s", err)
-                self.store.log("Claude kon de lijnen niet benoemen: %s" % err)
-                answers = []
-            for answer in answers:
-                raw = answer["line"]
-                if raw not in todo:
-                    continue
-                todo.remove(raw)
-                if not answer["product"]:
-                    self._set_alias(raw, None, "ai", confidence=answer["confidence"])
-                    continue
-                pid = self.store.product(answer["product"])
-                if self._rejected(raw, pid):
-                    pid = self.store.product(tidy_name(raw))
-                self._set_alias(raw, pid, "ai", confidence=answer["confidence"])
-                if answer["list_entry"]:
-                    hints[raw] = answer["list_entry"]
+                with self._lock:
+                    self.store.log("Claude kon de lijnen niet benoemen: %s" % err)
+        return answers
+
+    def _apply_names(self, raws, answers):
+        """Give every raw line in ``raws`` an alias. Returns {raw: list_entry} hints. Hold ``_lock``."""
+        hints = {}
+        todo = [r for r in raws if key(r) not in self.state["aliases"]]
+        for answer in answers:
+            raw = answer["line"]
+            if raw not in todo:
+                continue
+            todo.remove(raw)
+            if not answer["product"]:
+                self._set_alias(raw, None, "ai", confidence=answer["confidence"])
+                continue
+            pid = self.store.product(answer["product"])
+            if self._rejected(raw, pid):
+                pid = self.store.product(tidy_name(raw))
+            self._set_alias(raw, pid, "ai", confidence=answer["confidence"])
+            if answer["list_entry"]:
+                hints[raw] = answer["list_entry"]
         for raw in todo:
             names = {p["name"]: pid for pid, p in self.state["products"].items()}
             name, s = best(raw, names)

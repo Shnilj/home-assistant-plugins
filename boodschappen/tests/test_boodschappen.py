@@ -683,3 +683,27 @@ def test_controller_login_flow(tmp_path):
     assert "url" in client.post("/api/lidl/login").get_json()
     r = client.post("/api/lidl/code", json={"pasted": "com.lidlplus.app://callback?code=BAD"})
     assert r.status_code == 502
+
+
+def test_panel_stays_responsive_during_a_slow_sync(tmp_path):
+    import threading, time as _t
+    gate = threading.Event()
+
+    class SlowLidl(FakeLidl):
+        def ticket(self, tid):
+            gate.wait(5)
+            return super().ticket(tid)
+
+    store = Store(str(tmp_path / "c"))
+    ctl = Controller(store, lidl=SlowLidl([ticket("T1", "2026-12-19T10:00:00", ["BANANEN"])]),
+                     ha=FakeHA(["bananen"]), clock=lambda: NOW)
+    worker = threading.Thread(target=ctl.sync)
+    worker.start()
+    _t.sleep(0.1)
+    started = _t.time()
+    assert ctl.view()["summary"]["open"] == 1
+    assert ctl.sync() == {"new": 0, "busy": True}
+    assert _t.time() - started < 1
+    gate.set()
+    worker.join(5)
+    assert ctl.store.receipts()

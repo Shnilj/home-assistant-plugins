@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 — 2026-12-21
+
+- **Fix: *Koppel* hung after a successful login.** The first sync started
+  right away and held the add-on's lock while it fetched up to 60 tickets and
+  asked Claude to name them, so the panel's answer waited for all of it. Lidl
+  and Claude are now asked outside the lock: the panel stays usable during any
+  sync, and a second sync started meanwhile is skipped instead of queued.
+
 ## 0.6.0 — 2026-12-21
 
 **Connect Lidl Plus from the panel.** No Python, no command-line tool: under
