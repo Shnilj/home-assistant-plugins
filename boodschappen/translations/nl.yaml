@@ -24,6 +24,11 @@ configuration:
   ah_site:
     name: Albert Heijn-site
     description: be voor een account van Albert Heijn België, nl voor Nederland.
+  notify_service:
+    name: Meldingsdienst
+    description: >-
+      Optioneel, bv. notify.mobile_app_pocof7: een melding voor elk ticket dat
+      bij Lidl of Albert Heijn wordt opgehaald. Leeg laten voor geen meldingen.
   anthropic_api_key:
     name: Claude API-sleutel
     description: >-

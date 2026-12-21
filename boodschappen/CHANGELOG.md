@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.9.0 — 2026-12-21
+
+**A phone notification for every ticket fetched from Lidl or Albert Heijn.**
+
+- New option `notify_service`, e.g. `notify.mobile_app_pocof7`. Each fetched
+  ticket sends "Nieuw ticket: Lidl Oostkamp — € 46,96 · 28 artikels ·
+  3 afgevinkt op je lijst". A round with more than three (the first import)
+  sends one summary instead. Tapping it opens the Boodschappen panel.
+- Every fetched ticket also fires a `boodschappen_receipt` event (store,
+  date, total, articles, ticked), for automations of your own.
+- Shared receipts don't notify: HTTP Shortcuts already shows what was read.
+
 ## 0.8.1 — 2026-12-21
 
 **Edit the shopping list itself.** Tap an item on *Lijst* (open or bought):

@@ -29,6 +29,7 @@ DEFAULTS = {
     "lidl_language": "nl",
     "lidl_app_version": "16.45.5",
     "ah_site": "be",
+    "notify_service": "",
     "anthropic_api_key": "",
     "claude_model": "claude-haiku-5-5",
     "poll_minutes": 60,
@@ -78,6 +79,18 @@ def upload_key(from_options, path=UPLOAD_KEY_PATH):
     return key
 
 
+def panel_path():
+    """The add-on's own panel in Home Assistant, for a notification to open.
+
+    The container's hostname is the add-on's full slug with dashes
+    (``1a2b3c4d-boodschappen``); the panel lives at /hassio/ingress/<slug>.
+    """
+    host = os.environ.get("HOSTNAME", "")
+    if "-" not in host:
+        return ""
+    return "/hassio/ingress/" + host.replace("-", "_")
+
+
 def build(options):
     store = Store(options["data_folder"])
     lidl = LidlClient(
@@ -91,7 +104,9 @@ def build(options):
     ha = HomeAssistant(options["todo_entity"])
     ah = AHClient(site=str(options["ah_site"] or "be").lower(), token_path=AH_TOKEN_PATH)
     return Controller(store, lidl=lidl, ha=ha, claude=claude, ah=ah,
-                      checkoff_days=int(options["checkoff_days"]))
+                      checkoff_days=int(options["checkoff_days"]),
+                      notify_service=str(options["notify_service"] or ""),
+                      panel_path=panel_path())
 
 
 def main():

@@ -47,11 +47,14 @@ class NotFound(KeyError):
 
 
 class Controller:
-    def __init__(self, store, lidl=None, ha=None, claude=None, checkoff_days=2, ah=None,
+    def __init__(self, store, lidl=None, ha=None, claude=None, checkoff_days=2, ah=None, notify_service="",
+                 panel_path="",
                  first_import=60, clock=datetime.now):
         self.store = store
         self.lidl = lidl
         self.ah = ah
+        self.notify_service = (notify_service or "").strip()
+        self.panel_path = panel_path
         self.ha = ha
         self.claude = claude
         self.checkoff_days = checkoff_days
@@ -117,6 +120,7 @@ class Controller:
             if fresh:
                 self._digest(fresh)
                 LOG.info("%d nieuwe ticket(s) verwerkt", len(fresh))
+                self._announce(fresh)
             with self._lock:
                 self._fix_ah_dates()
                 if self._merge_duplicates():
@@ -131,6 +135,62 @@ class Controller:
             self.status["syncing"] = False
             self._task(None)
             self._sync_lock.release()
+
+    def _announce(self, fresh):
+        """Tell Home Assistant about tickets fetched from a store.
+
+        Always fires a ``boodschappen_receipt`` event per ticket (for your own
+        automations). With ``notify_service`` set, also sends a phone
+        notification: one per ticket, or one summary when a round brings more
+        than three (the first import brings up to 60).
+        """
+        if not self.ha:
+            return
+        with self._lock:
+            ticked = {}
+            for info in self.state["checked"].values():
+                ticked[info.get("receipt")] = ticked.get(info.get("receipt"), 0) + 1
+        for receipt in fresh:
+            data = {
+                "id": receipt["id"], "store": receipt.get("store"), "store_name": receipt.get("store_name"),
+                "date": receipt.get("date"), "total": receipt.get("total"),
+                "articles": len(receipt.get("lines") or []), "ticked": ticked.get(receipt["id"], 0),
+                "source": receipt.get("source") or "fetch",
+            }
+            try:
+                self.ha.fire_event("boodschappen_receipt", data)
+            except HomeAssistantError as err:
+                LOG.warning("Event niet verstuurd: %s", err)
+        if not self.notify_service:
+            return
+        extra = {"tag": "boodschappen", "group": "boodschappen"}
+        if self.panel_path:
+            extra["clickAction"] = self.panel_path
+        if len(fresh) > 3:
+            title = "%d nieuwe tickets" % len(fresh)
+            stores = sorted({r.get("store") or "?" for r in fresh})
+            message = "Opgehaald bij %s. Bekijk ze in Boodschappen." % " en ".join(stores)
+            messages = [(title, message)]
+        else:
+            messages = []
+            for r in fresh:
+                n = ticked.get(r["id"], 0)
+                messages.append((
+                    "Nieuw ticket: %s" % (r.get("store_name") or r.get("store") or "winkel"),
+                    "%s · %d artikels%s" % (
+                        ("€ %.2f" % float(r.get("total") or 0)).replace(".", ","),
+                        len(r.get("lines") or []),
+                        " · %d afgevinkt op je lijst" % n if n else "",
+                    ),
+                ))
+        for title, message in messages:
+            try:
+                self.ha.notify(self.notify_service, title, message, dict(extra, tag="boodschappen-" + title))
+            except HomeAssistantError as err:
+                LOG.warning("Melding niet verstuurd: %s", err)
+                with self._lock:
+                    self.store.log("Melding niet verstuurd: %s" % err)
+                break
 
     def _digest(self, fresh):
         """Name the lines of new receipts, tick off, save. Returns the list items.

@@ -164,6 +164,17 @@ machine (Samba or the File editor add-on), included in backups:
   `confirmed` and `source`: `ai`, `words`, `raw` or `user`), open questions,
   which list items a ticket ticked off, and a short log.
 
+## Notifications
+
+Set `notify_service` to your phone's notify service (Developer tools →
+Actions, search "notify.mobile_app"), e.g. `notify.mobile_app_pocof7`. Every
+ticket fetched from Lidl or Albert Heijn then sends a notification; tapping it
+opens the panel. A round with more than three tickets sends one summary.
+
+Every fetched ticket also fires the event `boodschappen_receipt` with
+`id`, `store`, `store_name`, `date`, `total`, `articles`, `ticked` and
+`source`, for your own automations.
+
 ## Following along
 
 While the add-on fetches tickets or Claude names lines, **Tickets** shows what

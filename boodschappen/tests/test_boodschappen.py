@@ -59,6 +59,14 @@ class FakeHA:
 
     def __init__(self, summaries):
         self.list = [{"uid": "u%d" % i, "summary": s, "status": "needs_action"} for i, s in enumerate(summaries)]
+        self.events = []
+        self.notes = []
+
+    def fire_event(self, event_type, data):
+        self.events.append((event_type, data))
+
+    def notify(self, service, title, message, data=None):
+        self.notes.append((service, title, message, data))
 
     def items(self):
         return [dict(i) for i in self.list]
@@ -963,3 +971,45 @@ def test_ha_rename_and_remove_calls():
     ha.remove("u1")
     assert calls == [("update_item", {"item": "u1", "rename": "Melk", "entity_id": "todo.shopping_list"}),
                      ("remove_item", {"item": ["u1"], "entity_id": "todo.shopping_list"})]
+
+
+# -- notifications ---------------------------------------------------------
+
+def test_fetched_tickets_fire_events_and_notify(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["HALFV. MELK 1L", "BANANEN"])]
+    claude = FakeClaude({"HALFV. MELK 1L": ("Halfvolle melk", "melk", 0.95), "BANANEN": ("Bananen", None, 0.9)})
+    store = Store(str(tmp_path / "c"))
+    ha = FakeHA(["melk"])
+    ctl = Controller(store, lidl=FakeLidl(tickets), ha=ha, claude=claude, clock=lambda: NOW,
+                     notify_service="notify.mobile_app_pocof7", panel_path="/hassio/ingress/abc_boodschappen")
+    ctl.sync()
+    assert ha.events[0][0] == "boodschappen_receipt"
+    assert ha.events[0][1]["ticked"] == 1 and ha.events[0][1]["articles"] == 2
+    service, title, message, data = ha.notes[0]
+    assert service == "notify.mobile_app_pocof7" and title == "Nieuw ticket: Lidl Brugge"
+    assert message == "€ 3,00 · 2 artikels · 1 afgevinkt op je lijst"
+    assert data["clickAction"] == "/hassio/ingress/abc_boodschappen"
+    ctl.sync()
+    assert len(ha.notes) == 1  # nothing new, nothing sent
+
+
+def test_many_tickets_one_summary_and_no_service_no_notification(tmp_path):
+    tickets = [ticket("T%d" % i, "2026-12-%02dT10:00:00" % (i + 1), ["BANANEN"]) for i in range(5)]
+    store = Store(str(tmp_path / "c"))
+    ha = FakeHA([])
+    ctl = Controller(store, lidl=FakeLidl(tickets), ha=ha, clock=lambda: NOW, notify_service="notify.x")
+    ctl.sync()
+    assert [n[1] for n in ha.notes] == ["5 nieuwe tickets"]
+    assert len(ha.events) == 5
+    ha2 = FakeHA([])
+    ctl2 = Controller(Store(str(tmp_path / "d")), lidl=FakeLidl(tickets[:1]), ha=ha2, clock=lambda: NOW)
+    ctl2.sync()
+    assert ha2.notes == [] and len(ha2.events) == 1
+
+
+def test_panel_path(monkeypatch):
+    from app.main import panel_path
+    monkeypatch.setenv("HOSTNAME", "1a2b3c4d-boodschappen")
+    assert panel_path() == "/hassio/ingress/1a2b3c4d_boodschappen"
+    monkeypatch.setenv("HOSTNAME", "local")
+    assert panel_path() == ""

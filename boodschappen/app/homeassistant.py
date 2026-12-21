@@ -42,6 +42,32 @@ class HomeAssistant:
         self.token = token if token is not None else supervisor_token()
         self.http = session or requests.Session()
 
+    def _post(self, path, data):
+        try:
+            resp = self.http.post(
+                "%s/%s" % (self.base_url, path),
+                headers={"Authorization": "Bearer " + self.token, "Content-Type": "application/json"},
+                json=data, timeout=TIMEOUT,
+            )
+        except requests.RequestException as err:
+            raise HomeAssistantError("Home Assistant is niet bereikbaar: %s" % err) from err
+        if resp.status_code >= 300:
+            raise HomeAssistantError("%s gaf %s: %s" % (path, resp.status_code, resp.text[:200]))
+
+    def fire_event(self, event_type, data):
+        """Fire a Home Assistant event, for automations to react to."""
+        self._post("events/%s" % event_type, data)
+
+    def notify(self, service, title, message, data=None):
+        """Call a notify service, e.g. notify.mobile_app_pocof7."""
+        domain, _, name = str(service).partition(".")
+        if domain != "notify" or not name:
+            raise HomeAssistantError("Ongeldige notify-dienst: %s" % service)
+        body = {"title": title, "message": message}
+        if data:
+            body["data"] = data
+        self._post("services/notify/%s" % name, body)
+
     def _call(self, service, data, response=False):
         url = "%s/services/todo/%s" % (self.base_url, service)
         if response:
