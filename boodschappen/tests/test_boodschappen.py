@@ -754,3 +754,100 @@ def test_rename_unnamed_retries_raw_lines(tmp_path):
     names = {p["name"] for p in ctl.products()}
     assert names == {"Halfvolle melk", "Bananen (bio)"}
     assert create_app(ctl).test_client().get("/api/state").get_json()["status"]["unnamed"] == 0
+
+
+# -- Albert Heijn ----------------------------------------------------------
+
+from app.ah import AHAuthError, AHClient  # noqa: E402
+from app.receipts import normalize_ah  # noqa: E402
+
+AH_DETAIL = {
+    "id": "R1",
+    "products": [
+        {"id": 767898, "quantity": 2, "name": "AH HALFVOLLE MELK", "price": {"amount": 1.19}, "amount": {"amount": 2.38}},
+        {"id": 1, "quantity": 0.52, "name": "BANANEN", "price": None, "amount": {"amount": 1.04}},
+    ],
+    "discounts": [{"name": "BONUS AH MELK", "amount": {"amount": -0.60}}],
+}
+
+
+class AHSession:
+    def __init__(self):
+        self.posts = []
+
+    def post(self, url, headers=None, json=None, timeout=None):
+        self.posts.append((url, headers, json))
+        if url.endswith("/auth/token"):
+            if json["code"] == "BAD":
+                return FakeResponse(400, {})
+            return FakeResponse(200, {"access_token": "a1", "refresh_token": "r1", "expires_in": 7199})
+        if url.endswith("/auth/token/refresh"):
+            return FakeResponse(200, {"access_token": "a2", "refresh_token": "r2", "expires_in": 7199})
+        if url.endswith("/graphql"):
+            assert headers["Authorization"].startswith("Bearer ")
+            if "posReceiptsPage" in json["query"]:
+                return FakeResponse(200, {"data": {"posReceiptsPage": {"posReceipts": [
+                    {"id": "R1", "dateTime": "2026-12-20T15:04:00Z", "totalAmount": {"amount": 2.82}}]}}})
+            return FakeResponse(200, {"data": {"posReceiptDetails": AH_DETAIL}})
+        raise AssertionError(url)
+
+
+def test_normalize_ah():
+    r = normalize_ah(AH_DETAIL, {"id": "R1", "dateTime": "2026-12-20T15:04:00Z", "totalAmount": {"amount": 2.82}})
+    assert r["id"] == "ah-R1" and r["store"] == "Albert Heijn" and r["date"] == "2026-12-20T15:04:00"
+    assert r["total"] == 2.82
+    assert r["lines"][0] == {"raw": "AH HALFVOLLE MELK", "quantity": 2, "unit": "st", "unit_price": 1.19,
+                             "amount": 2.38, "discount": 0, "article_id": "767898"}
+    assert r["lines"][1]["unit"] == "kg" and r["lines"][1]["unit_price"] == 2.0
+    assert r["discounts"] == [{"name": "BONUS AH MELK", "amount": 0.6}]
+
+
+def test_ah_client_sites_login_and_rotation(tmp_path):
+    be = AHClient(site="be", session=AHSession())
+    assert be.login_url() == "https://login.ah.be/login?client_id=appie-be-ios&response_type=code&redirect_uri=appie://login-exit"
+    nl = AHClient(site="nl")
+    assert nl.login_url().startswith("https://login.ah.nl/login?client_id=appie-ios&")
+    assert AHClient.code_from("Failed to launch 'appie://login-exit?code=abc-123_XYZ' because") == "abc-123_XYZ"
+    assert AHClient.code_from("abc123def456") == "abc123def456"
+    assert AHClient.code_from("hoi") == ""
+    session = AHSession()
+    path = str(tmp_path / "ah.json")
+    client = AHClient(site="be", token_path=path, session=session)
+    assert not client.configured
+    assert client.exchange_code("CODE") == "r1"
+    url, headers, body = session.posts[0]
+    assert url == "https://api.ah.be/mobile-auth/v1/auth/token" and body == {"clientId": "appie-be-ios", "code": "CODE"}
+    assert headers["x-application"] == "AHBEWEBSHOP"
+    assert client.receipts_page()[0]["id"] == "R1"
+    client._expires = 0  # expired: the next call refreshes and the new refresh token is kept
+    client.receipt("R1")
+    assert json.load(open(path))["refresh_token"] == "r2"
+    assert AHClient(site="be", token_path=path, session=AHSession())._refresh == "r2"
+    assert AHClient(site="nl", token_path=path, session=AHSession())._refresh == ""  # other site, other account
+    with pytest.raises(AHAuthError):
+        client.exchange_code("BAD")
+
+
+def test_sync_ah_receipts_and_login(tmp_path):
+    session = AHSession()
+    ah = AHClient(site="be", token_path=str(tmp_path / "ah.json"), session=session)
+    claude = FakeClaude({"AH HALFVOLLE MELK": ("Halfvolle melk", "melk", 0.95), "BANANEN": ("Bananen", None, 0.9)})
+    store = Store(str(tmp_path / "c"))
+    ha = FakeHA(["melk"])
+    ctl = Controller(store, lidl=None, ha=ha, claude=claude, ah=ah, clock=lambda: NOW)
+    ctl._sync_quietly = lambda: None
+    assert ctl.sync() == {"new": 0}
+    assert ctl.status["ah"] == "missing"
+    assert ctl.ah_login_start()["url"].startswith("https://login.ah.be/")
+    assert ctl.ah_login_finish("appie://login-exit?code=CODE") == {"ok": True}
+    assert ctl.sync() == {"new": 1}
+    assert ctl.status["ah"] == "ok"
+    assert ha.status_of("melk") == "completed"
+    assert ctl.sync() == {"new": 0}
+    d = ctl.insights()
+    assert d["months"][-1]["saved"] == 0.6
+    view = ctl.view()
+    assert view["status"]["ah_configured"] and view["status"]["ah_site"] == "be"
+    client = create_app(ctl).test_client()
+    assert client.post("/api/ah/login").get_json()["site"] == "be"
+    assert client.post("/api/ah/code", json={"pasted": "hoi"}).status_code == 400

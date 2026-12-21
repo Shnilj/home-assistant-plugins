@@ -20,6 +20,9 @@ configuration:
   lidl_app_version:
     name: App version
     description: Version reported to Lidl. Raise it if Lidl starts refusing.
+  ah_site:
+    name: Albert Heijn site
+    description: be for an Albert Heijn Belgium account, nl for the Netherlands.
   anthropic_api_key:
     name: Claude API key
     description: >-

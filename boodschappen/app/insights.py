@@ -74,6 +74,7 @@ def compute(receipts, purchases, evaluated=None, today=None):
         key = _month_key(start)
         rs = [r for r, d in dated if _month_key(d) == key]
         saved = sum(float(l.get("discount") or 0) for r in rs for l in r.get("lines") or [])
+        saved += sum(float(d.get("amount") or 0) for r in rs for d in r.get("discounts") or [])
         months.append({
             "month": key, "label": MONTHS[start.month - 1],
             "spent": round(sum(_paid(r) for r in rs), 2),

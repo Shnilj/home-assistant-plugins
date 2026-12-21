@@ -28,10 +28,11 @@ from datetime import datetime, timedelta
 from . import frequency, insights
 from .claude import ClaudeError
 from .homeassistant import HomeAssistantError
+from .ah import AHAuthError, AHError
 from .lidl import LidlAuthError, LidlError
 from .matching import _same as _same_word
 from .matching import best, key, list_entry_covers, tidy_name, words
-from .receipts import normalize_lidl
+from .receipts import normalize_ah, normalize_lidl
 from .store import now
 
 LOG = logging.getLogger("boodschappen.controller")
@@ -45,10 +46,11 @@ class NotFound(KeyError):
 
 
 class Controller:
-    def __init__(self, store, lidl=None, ha=None, claude=None, checkoff_days=2,
+    def __init__(self, store, lidl=None, ha=None, claude=None, checkoff_days=2, ah=None,
                  first_import=60, clock=datetime.now):
         self.store = store
         self.lidl = lidl
+        self.ah = ah
         self.ha = ha
         self.claude = claude
         self.checkoff_days = checkoff_days
@@ -56,7 +58,8 @@ class Controller:
         self.clock = clock
         self._lock = threading.RLock()
         self._sync_lock = threading.Lock()
-        self.status = {"last_sync": None, "error": None, "lidl": "unknown", "syncing": False}
+        self.status = {"last_sync": None, "error": None, "lidl": "unknown", "syncing": False,
+                       "ah": "unknown", "ah_error": None}
 
     def _task(self, name, done=0, total=None, detail=None):
         """What the add-on is busy with right now, for the panel to show."""
@@ -82,28 +85,42 @@ class Controller:
         if not self._sync_lock.acquire(blocking=False):
             return {"new": 0, "busy": True}
         try:
-            if not self.lidl or not self.lidl.configured:
-                self.status.update(lidl="missing", error=None)
-                return {"new": 0}
             self.status["syncing"] = True
-            try:
-                fresh = self._fetch_new()
-                self.status["lidl"] = "ok"
-            except LidlAuthError as err:
-                self.status.update(lidl="auth", error=str(err))
+            fresh, errors = [], []
+            if self.lidl and self.lidl.configured:
+                try:
+                    fresh += self._fetch_new()
+                    self.status.update(lidl="ok", error=None)
+                except LidlAuthError as err:
+                    self.status.update(lidl="auth", error=str(err))
+                    errors.append(str(err))
+                except LidlError as err:
+                    self.status.update(lidl="error", error=str(err))
+                    errors.append(str(err))
+            else:
+                self.status.update(lidl="missing")
+            if self.ah and self.ah.configured:
+                try:
+                    fresh += self._fetch_new_ah()
+                    self.status.update(ah="ok", ah_error=None)
+                except AHAuthError as err:
+                    self.status.update(ah="auth", ah_error=str(err))
+                    errors.append(str(err))
+                except AHError as err:
+                    self.status.update(ah="error", ah_error=str(err))
+                    errors.append(str(err))
+            else:
+                self.status.update(ah="missing")
+            for err in errors:
                 LOG.warning("%s", err)
-                return {"new": 0, "error": str(err)}
-            except LidlError as err:
-                self.status.update(lidl="error", error=str(err))
-                LOG.warning("%s", err)
-                return {"new": 0, "error": str(err)}
-            items = self._digest(fresh)
-            self.status["last_sync"] = now()
-            if self.status.get("lidl") == "ok" and items is not None:
-                self.status["error"] = None
             if fresh:
+                self._digest(fresh)
                 LOG.info("%d nieuwe ticket(s) verwerkt", len(fresh))
-            return {"new": len(fresh)}
+            self.status["last_sync"] = now()
+            result = {"new": len(fresh)}
+            if errors:
+                result["error"] = " · ".join(errors)
+            return result
         finally:
             self.status["syncing"] = False
             self._task(None)
@@ -162,6 +179,23 @@ class Controller:
         self.lidl.exchange_code(code, verifier)
         self.status.update(lidl="ok", error=None)
         self.store.log("Lidl Plus gekoppeld")
+        self.store.save()
+        threading.Thread(target=self._sync_quietly, name="first-sync", daemon=True).start()
+        return {"ok": True}
+
+    def ah_login_start(self):
+        if not self.ah:
+            raise ValueError("Albert Heijn is niet beschikbaar in deze add-on.")
+        return {"url": self.ah.login_url(), "site": self.ah.site}
+
+    def ah_login_finish(self, pasted):
+        """``pasted``: the appie://login-exit?code=… address, or just the code."""
+        code = self.ah.code_from(pasted)
+        if not code:
+            raise ValueError("Ik vond geen code. Plak het hele adres dat begint met appie://login-exit?code=")
+        self.ah.exchange_code(code)
+        self.status.update(ah="ok", ah_error=None)
+        self.store.log("Albert Heijn gekoppeld")
         self.store.save()
         threading.Thread(target=self._sync_quietly, name="first-sync", daemon=True).start()
         return {"ok": True}
@@ -248,6 +282,32 @@ class Controller:
             if hit_known or not tickets or not size or page * size >= total:
                 return fresh
             page += 1
+
+    def _fetch_new_ah(self):
+        known = set(self.state["processed"])
+        first_run = not any(k.startswith("ah-") for k in known)
+        fresh, offset, limit = [], 0, 25
+        while True:
+            page = self.ah.receipts_page(offset, limit)
+            hit_known = False
+            for summary in page:
+                rid = "ah-%s" % summary.get("id")
+                if not summary.get("id"):
+                    continue
+                if rid in known or self.store.has_receipt(rid):
+                    hit_known = True
+                    continue
+                self._task("Kassabonnen ophalen bij Albert Heijn", len(fresh),
+                           self.first_import if first_run else None)
+                raw = self.ah.receipt(summary["id"])
+                receipt = normalize_ah(raw, summary)
+                self.store.save_receipt(receipt, {"summary": summary, "detail": raw})
+                fresh.append(receipt)
+                if first_run and len(fresh) >= self.first_import:
+                    return fresh
+            if hit_known or len(page) < limit:
+                return fresh
+            offset += limit
 
     def _items_or_none(self):
         if not self.ha:
@@ -620,6 +680,8 @@ class Controller:
                 "status": dict(
                     self.status,
                     lidl_configured=bool(self.lidl and self.lidl.configured),
+                    ah_configured=bool(self.ah and self.ah.configured),
+                    ah_site=self.ah.site if self.ah else None,
                     ai=bool(self.claude and self.claude.configured),
                     entity=self.ha.entity_id if self.ha else None,
                     list_ok=items is not None,

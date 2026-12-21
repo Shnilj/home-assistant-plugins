@@ -8,6 +8,7 @@ import os
 import secrets
 import sys
 
+from .ah import AHClient
 from .claude import Claude
 from .controller import Controller
 from .homeassistant import HomeAssistant
@@ -17,6 +18,7 @@ from .web import server
 
 OPTIONS_PATH = "/data/options.json"
 TOKEN_PATH = "/data/lidl_token.json"
+AH_TOKEN_PATH = "/data/ah_token.json"
 UPLOAD_KEY_PATH = "/data/upload_key"
 SHARE_PORT = 8094
 DEFAULTS = {
@@ -26,6 +28,7 @@ DEFAULTS = {
     "lidl_country": "BE",
     "lidl_language": "nl",
     "lidl_app_version": "16.45.5",
+    "ah_site": "be",
     "anthropic_api_key": "",
     "claude_model": "claude-haiku-5-5",
     "poll_minutes": 60,
@@ -86,7 +89,8 @@ def build(options):
     )
     claude = Claude(str(options["anthropic_api_key"] or "").strip(), model=options["claude_model"])
     ha = HomeAssistant(options["todo_entity"])
-    return Controller(store, lidl=lidl, ha=ha, claude=claude,
+    ah = AHClient(site=str(options["ah_site"] or "be").lower(), token_path=AH_TOKEN_PATH)
+    return Controller(store, lidl=lidl, ha=ha, claude=claude, ah=ah,
                       checkoff_days=int(options["checkoff_days"]))
 
 

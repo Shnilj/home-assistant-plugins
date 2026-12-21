@@ -16,6 +16,7 @@ boodschappen/
 ├── run.sh                 entry point
 ├── app/
 │   ├── lidl.py            Lidl Plus client: rotating refresh token, tickets
+│   ├── ah.py              Albert Heijn client: login code, kassabonnen via GraphQL
 │   ├── receipts.py        Lidl ticket (itemsLine or printed HTML) -> receipt
 │   ├── matching.py        word matching between receipt, products and list
 │   ├── claude.py          names unknown receipt lines in one request

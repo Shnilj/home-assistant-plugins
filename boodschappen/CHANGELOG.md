@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.0 — 2026-12-21
+
+**Albert Heijn kassabonnen, fetched like Lidl Plus.**
+
+- Tickets → *Koppel Albert Heijn*: sign in on AH's own login page in your
+  browser and paste back the `appie://login-exit?code=…` address it ends on.
+  The add-on keeps the rotating refresh token in `/data/ah_token.json`.
+- Every hourly round fetches new kassabonnen from both stores (up to 60 on
+  the first run), names their lines, ticks off the list and feeds the same
+  history, search and Inzichten. One store failing no longer stops the other.
+- AH lists bonus discounts per receipt, not per line: they are kept with the
+  receipt and counted as saved in Inzichten.
+- New option `ah_site`: `be` (default) or `nl`, the two AH sites have their
+  own accounts and hosts.
+- *Lidl ophalen* is now *Nu ophalen* and fetches from every connected store.
+
 ## 0.6.3 — 2026-12-21
 
 **See what the add-on is doing.**

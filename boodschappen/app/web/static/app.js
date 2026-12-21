@@ -93,6 +93,15 @@
       out += '<div class="notice is-warning"><h2>Lidl Plus werkt niet</h2><p>' + esc(s.error) + "</p>" +
         (onTickets ? '<div><button class="pill-button" type="button" data-lidl-connect>Opnieuw koppelen</button></div>' : "") + "</div>";
     }
+    if (onTickets) {
+      if (!s.ah_configured) {
+        out += '<div class="notice"><h2>Albert Heijn ophalen staat uit</h2><p>Optioneel: koppel je AH-account en de add-on haalt je kassabonnen elk uur zelf op.</p>' +
+          '<div><button class="pill-button" type="button" data-ah-connect>Koppel Albert Heijn</button></div></div>';
+      } else if (s.ah === "auth" || s.ah === "error") {
+        out += '<div class="notice is-warning"><h2>Albert Heijn werkt niet</h2><p>' + esc(s.ah_error) + "</p>" +
+          '<div><button class="pill-button" type="button" data-ah-connect>Opnieuw koppelen</button></div></div>';
+      }
+    }
     if (!s.list_ok) {
       out += '<div class="notice is-warning"><h2>De lijst ' + esc(s.entity) + " is niet bereikbaar</h2><p>" + esc(s.error || "Controleer de entiteit in de opties.") + "</p></div>";
     }
@@ -310,13 +319,17 @@
     return head + months + prices + listed + top + stores + note;
   }
 
+  function sourceState(v) {
+    return ({ ok: "verbonden", missing: "niet gekoppeld", auth: "aanmelding geweigerd", error: "fout", unknown: "nog niet geprobeerd" }[v] || esc(v));
+  }
+
   function renderTickets() {
     var s = state.status;
     var status = '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Tickets</div>' +
       '<div class="hs-figure"><span class="hs-figure-n">' + state.receipts.length + '</span><span class="hs-figure-label">recent</span></div></div>' +
       '<span class="button-pair"><button class="pill-button" type="button" data-pick-receipt>Ticket toevoegen</button>' +
-      (s.lidl_configured ? '<button class="pill-button is-quiet" type="button" id="sync">Lidl ophalen</button>' : "") + "</span></div>" +
-      '<div class="hs-summary-foot">Lidl Plus: <b>' + ({ ok: "verbonden", missing: "niet ingesteld", auth: "token geweigerd", error: "fout", unknown: "nog niet geprobeerd" }[s.lidl] || esc(s.lidl)) + "</b> · Claude: <b>" + (s.ai ? "aan" : "uit") + "</b>" +
+      (s.lidl_configured || s.ah_configured ? '<button class="pill-button is-quiet" type="button" id="sync">Nu ophalen</button>' : "") + "</span></div>" +
+      '<div class="hs-summary-foot">Lidl Plus: <b>' + sourceState(s.lidl) + "</b> · Albert Heijn: <b>" + sourceState(s.ah) + "</b> · Claude: <b>" + (s.ai ? "aan" : "uit") + "</b>" +
       (s.last_sync ? " · opgehaald " + esc(day(s.last_sync)) + " " + esc(String(s.last_sync).slice(11, 16)) : "") + "</div></section>";
     var list = state.receipts.map(function (r) {
       var expanded = openTicket === r.id;
@@ -418,6 +431,9 @@
         ticketCache = {};
         [10000, 30000, 60000, 120000].forEach(function (ms) { setTimeout(load, ms); });
       }).catch(function (err) { toast(err.message); load(); });
+    } else if (el.hasAttribute("data-ah-connect")) {
+      api("POST", "api/ah/login").then(function (r) { showAhSheet(r.url, r.site); })
+        .catch(function (err) { toast(err.message); });
     } else if (el.hasAttribute("data-lidl-connect")) {
       openLidlSheet();
     } else if (el.hasAttribute("data-month")) {
@@ -457,6 +473,20 @@
       if (!name) { return; }
       act(api("POST", "api/products/" + encodeURIComponent(sheet.pid), { name: name }))
         .then(function () { ticketCache = {}; closeSheet(); reopenTicket(); toast("Opgeslagen"); });
+      return;
+    }
+    if (event.target.id === "ah-form") {
+      event.preventDefault();
+      var ahPasted = document.getElementById("ah-pasted").value.trim();
+      if (!ahPasted) { return; }
+      act(api("POST", "api/ah/code", { pasted: ahPasted }))
+        .then(function () {
+          if (state && state.status && state.status.ah === "ok") {
+            closeSheet();
+            toast("Albert Heijn gekoppeld. Je kassabonnen worden opgehaald.");
+            setTimeout(load, 3000);
+          }
+        });
       return;
     }
     if (event.target.id === "lidl-form") {
@@ -615,6 +645,27 @@
       '<input id="lidl-pasted" type="text" autocomplete="off" spellcheck="false" placeholder="com.lidlplus.app://callback?code=…" aria-label="Adres of code van na het inloggen">' +
       '<button class="pill-button" type="submit">Koppel</button></form>' +
       '<p class="sheet-note">De add-on ziet je wachtwoord nooit: je logt in bij Lidl zelf. Hij bewaart alleen de token die Lidl teruggeeft, in zijn eigen privémap.</p>'
+    );
+  }
+
+  function showAhSheet(url, site) {
+    var mac = /Mac/.test(navigator.platform || navigator.userAgent);
+    var keys = mac ? "⌥⌘I" : "F12";
+    openSheet(
+      '<div class="sheet-head"><div><div class="hs-eyebrow">Albert Heijn ' + (site === "nl" ? "Nederland" : "België") + "</div>" +
+      '<h2 id="sheet-title" class="sheet-title">Koppel je account</h2>' +
+      '<div class="hs-prompt-sub">Doe dit op een computer, in Chrome, Edge of Firefox. Is je account Nederlands, zet dan eerst <code>ah_site</code> op nl in de opties.</div></div>' +
+      '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
+      '<ol class="steps">' +
+      "<li>Tik op <b>Open de AH-login</b>. Er gaat een nieuw tabblad open.</li>" +
+      "<li>Open in dat tabblad meteen de ontwikkelaarstools (<b>" + keys + "</b>) en kies <b>Console</b>. Log daarna in met je AH-account.</li>" +
+      "<li>Na het inloggen probeert de pagina de AH-app te openen en blijft ze hangen. In de Console staat een rode melding met <code>appie://login-exit?code=…</code>. Kopieer dat hele adres. Staat het er niet, zoek dan in <b>Netwerk</b> naar <i>login-exit</i>.</li>" +
+      "<li>Plak het hieronder en tik op <b>Koppel</b>. Een code werkt maar kort.</li></ol>" +
+      '<div><a class="pill-button link-button" href="' + esc(url) + '" target="_blank" rel="noopener">Open de AH-login</a></div>' +
+      '<form id="ah-form" class="add-row">' +
+      '<input id="ah-pasted" type="text" autocomplete="off" spellcheck="false" placeholder="appie://login-exit?code=…" aria-label="Adres of code van na het inloggen">' +
+      '<button class="pill-button" type="submit">Koppel</button></form>' +
+      '<p class="sheet-note">Je logt in bij Albert Heijn zelf: de add-on ziet je wachtwoord nooit.</p>'
     );
   }
 

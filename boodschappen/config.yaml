@@ -1,5 +1,5 @@
 name: Boodschappen
-version: "0.6.3"
+version: "0.7.0"
 slug: boodschappen
 description: >-
   Reads your receipts (Lidl Plus, or any receipt you share from your phone),
@@ -37,6 +37,7 @@ options:
   lidl_country: BE
   lidl_language: nl
   lidl_app_version: 16.45.5
+  ah_site: be
   anthropic_api_key: ""
   claude_model: claude-haiku-5-5
   poll_minutes: 60
@@ -50,6 +51,7 @@ schema:
   lidl_country: match(^[A-Z]{2}$)
   lidl_language: match(^[a-z]{2}$)
   lidl_app_version: str
+  ah_site: list(be|nl)
   anthropic_api_key: password?
   claude_model: str
   poll_minutes: int(15,1440)

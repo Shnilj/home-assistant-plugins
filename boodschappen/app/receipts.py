@@ -159,3 +159,43 @@ def normalize_lidl(raw):
         "currency": "EUR",
         "lines": lines,
     }
+
+
+def normalize_ah(detail, summary=None):
+    """An Albert Heijn kassabon (``posReceiptDetails`` plus its list entry) -> receipt dict.
+
+    AH lists bonus discounts for the whole receipt, not per line, so they go
+    in ``discounts`` next to the lines.
+    """
+    summary = summary or {}
+
+    def money(obj):
+        return amount((obj or {}).get("amount")) if isinstance(obj, dict) else amount(obj)
+
+    lines = []
+    for product in detail.get("products") or []:
+        name = " ".join(str(product.get("name") or "").split())
+        if not name:
+            continue
+        quantity = amount(product.get("quantity")) or 1.0
+        total = money(product.get("amount"))
+        unit_price = money(product.get("price")) or (total / quantity if quantity else 0.0)
+        weighed = quantity != int(quantity)
+        lines.append(_line(name, quantity, "kg" if weighed else "st", unit_price, total,
+                           article_id=product.get("id") or ""))
+    discounts = [
+        {"name": " ".join(str(d.get("name") or "Korting").split()), "amount": round(abs(money(d.get("amount"))), 2)}
+        for d in detail.get("discounts") or [] if money(d.get("amount"))
+    ]
+    total = money(summary.get("totalAmount")) or round(
+        sum(l["amount"] for l in lines) - sum(d["amount"] for d in discounts), 2)
+    return {
+        "id": "ah-%s" % (detail.get("id") or summary.get("id")),
+        "store": "Albert Heijn",
+        "store_name": "Albert Heijn",
+        "date": _date(summary.get("dateTime") or detail.get("dateTime")),
+        "total": round(total, 2),
+        "currency": "EUR",
+        "lines": lines,
+        "discounts": discounts,
+    }

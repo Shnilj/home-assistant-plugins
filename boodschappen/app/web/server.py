@@ -17,6 +17,7 @@ from .. import VERSION
 from ..claude import ClaudeError
 from ..controller import NotFound
 from ..homeassistant import HomeAssistantError
+from ..ah import AHError
 from ..lidl import LidlError
 
 LOG = logging.getLogger("boodschappen.web")
@@ -118,6 +119,15 @@ def create_app(controller, upload=None):
         body = request.get_json(silent=True) or {}
         return jsonify(dict(controller.lidl_login_finish(body.get("pasted"), body.get("state")), **view()))
 
+    @app.post("/api/ah/login")
+    def api_ah_login():
+        return jsonify(controller.ah_login_start())
+
+    @app.post("/api/ah/code")
+    def api_ah_code():
+        body = request.get_json(silent=True) or {}
+        return jsonify(dict(controller.ah_login_finish(body.get("pasted")), **view()))
+
     @app.get("/api/insights")
     def api_insights():
         return jsonify(controller.insights())
@@ -177,6 +187,10 @@ def create_app(controller, upload=None):
 
     @app.errorhandler(HomeAssistantError)
     def ha_error(err):
+        return jsonify({"error": str(err)}), 502
+
+    @app.errorhandler(AHError)
+    def ah_error(err):
         return jsonify({"error": str(err)}), 502
 
     @app.errorhandler(LidlError)

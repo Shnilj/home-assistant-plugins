@@ -21,6 +21,9 @@ configuration:
   lidl_app_version:
     name: App-versie
     description: Versie die aan Lidl gemeld wordt. Verhoog ze als Lidl begint te weigeren.
+  ah_site:
+    name: Albert Heijn-site
+    description: be voor een account van Albert Heijn België, nl voor Nederland.
   anthropic_api_key:
     name: Claude API-sleutel
     description: >-

@@ -40,6 +40,19 @@ The search field at the top of **Tickets** looks through every receipt, by
 product name and by the text as printed. A hit shows that text, how often and
 when you last bought it, the price and the store. Tap it to fix the guess.
 
+## Connecting Albert Heijn
+
+Same idea as Lidl Plus, also unofficial: the add-on uses the API of the AH app
+as documented by community projects (gwillem/appie-go,
+danieltyukov/albertheijn-mcp). Set `ah_site` to `be` or `nl` to match your
+account, then Tickets → *Koppel Albert Heijn* on a computer: open the AH login,
+open the developer tools' **Console**, sign in, copy the
+`appie://login-exit?code=…` address from the red line, paste it back.
+
+Kassabonnen come from AH's GraphQL API (`posReceiptsPage`,
+`posReceiptDetails`). Bonus discounts are listed per receipt and count as
+saved in Inzichten. The Belgian site is the least tested by those projects.
+
 ## Fixing a wrong guess
 
 Open a ticket under **Tickets** and tap the line. Pick the right product
