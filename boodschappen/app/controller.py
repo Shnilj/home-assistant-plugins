@@ -1125,15 +1125,17 @@ class Controller:
                 for offer in batch:
                     self.promos["asked"][offer["id"]] = size
 
-    def _matched_promos(self):
-        """Offers for products we still know and have not muted. Newest stores' order kept."""
+    def _matched_promos(self, everything=False):
+        """Offers for products we still know and have not muted, in the stores' order.
+
+        ``everything``: also the offers that match nothing, with no products."""
         today = self.clock().date()
         with self._lock:
             out = []
             for offer in promo_sources.current(self.promos["offers"], today):
                 pids = [p for p in self.promos["matches"].get(offer["id"], [])
                         if p in self.state["products"] and p not in self.promos["muted"]]
-                if pids:
+                if pids or everything:
                     out.append(dict(offer, products=[{"id": p, "name": self.store.product_name(p)} for p in pids]))
             return out
 
@@ -1190,15 +1192,16 @@ class Controller:
     def promos_view(self):
         items = self._items_or_none() or []
         open_items = [i["summary"] for i in items if i["status"] == "needs_action"]
-        matched = self._matched_promos()
-        for offer in matched:
+        offers = self._matched_promos(everything=True)
+        titles = {i.strip().lower() for i in open_items}
+        for offer in offers:
+            offer["on_list"] = offer["title"].lower() in titles
             for product in offer["products"]:
                 product["on_list"] = any(list_entry_covers(i, product["name"]) for i in open_items)
         with self._lock:
             return {
                 "on": self.promos_on, "checked": self.promos.get("checked") or None,
-                "sources": self.promos["sources"], "total": len(self.promos["offers"]),
-                "days": self.promo_days, "offers": matched, "folder_on": bool(self.folder),
+                "sources": self.promos["sources"], "days": self.promo_days, "offers": offers, "folder_on": bool(self.folder),
                 "ready": bool((self.ah and self.ah.configured) or (self.lidl and self.lidl.configured) or self.folder),
                 "muted": [{"id": p, "name": self.store.product_name(p)} for p in self.promos["muted"]
                           if self.store.product_name(p)],

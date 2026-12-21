@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.0 — 2026-12-22
+
+**All promotions in one list.** *Producten → Promo's* has a filter: *Vaak
+gekocht* works as before, *Alle promo's* shows everything that was found, with
+search and a store filter. Any promotion can go on the list with **+**.
+Notifications still cover only what you often buy.
+
 ## 0.11.0 — 2026-12-22
 
 **Promotions for what you actually buy.**

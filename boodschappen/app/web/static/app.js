@@ -210,6 +210,9 @@
   // -- promotions --------------------------------------------------------
 
   var promos = null;
+  var promoFilter = "mine";          // "mine" (what you often buy) | "all"
+  var promoStore = "";               // "" | "Albert Heijn" | "Lidl"
+  var promoQuery = "";
   var SOURCES = { ah: "AH-bonus", coupons: "Lidl Plus-coupons", folder: "Lidl-folder" };
 
   function loadPromos() {
@@ -233,12 +236,13 @@
       return '<div class="notice"><h2>Nog geen winkel gekoppeld</h2><p>Koppel Albert Heijn of Lidl Plus bij Tickets. Daarna zoekt de add-on elke dag promo’s voor wat je geregeld koopt.</p></div>';
     }
     var busy = state.status.syncing;
+    var mine = promos.offers.filter(function (o) { return o.products.length; }).length;
     var names = Object.keys(promos.sources);
     var foot = names.map(function (n) {
       return SOURCES[n] + ": <b>" + (promos.sources[n].ok ? promos.sources[n].count : "mislukt") + "</b>";
     }).join(" · ");
     var head = '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Promo’s voor jou</div>' +
-      '<div class="hs-figure"><span class="hs-figure-n">' + promos.offers.length + '</span><span class="hs-figure-label">van ' + promos.total + " promo’s</span></div></div>" +
+      '<div class="hs-figure"><span class="hs-figure-n">' + mine + '</span><span class="hs-figure-label">van ' + promos.offers.length + " promo’s</span></div></div>" +
       '<button class="pill-button is-quiet" type="button" data-promos-search' + (busy ? " disabled" : "") + ">" + (busy ? "Bezig…" : "Nu zoeken") + "</button></div>" +
       '<div class="hs-summary-foot">' + (foot ? foot + "<br>" : "") + "Voor wat je de laatste " + promos.days + " dagen minstens twee keer kocht." +
       (promos.checked ? " Gezocht " + esc(day(promos.checked)) + " " + esc(promos.checked.slice(11, 16)) + "." : "") + "</div></section>";
@@ -251,38 +255,88 @@
         head += '<div class="notice is-warning"><h2>' + SOURCES[n] + " lukte niet</h2><p>" + esc(promos.sources[n].error) + "</p></div>";
       }
     });
-    var body = "";
-    if (!promos.offers.length) {
-      body = '<div class="notice"><p>' + (promos.checked ? "Nu geen promo’s voor wat je geregeld koopt." : "Er is nog niet gezocht. Dat gebeurt elke dag vanaf 9 uur, of tik op Nu zoeken.") + "</p></div>";
+    if (promos.offers.length) {
+      head += segment("Filter", "data-promo-filter", promoFilter, [["mine", "Vaak gekocht"], ["all", "Alle promo’s"]]);
+      if (promoFilter === "all") {
+        head += '<form id="promo-search-form" class="add-row" role="search"><input id="promo-search" type="search" autocomplete="off" placeholder="Zoek een promo" aria-label="Zoek een promo" value="' + esc(promoQuery) + '"></form>';
+        if (promoStores().length > 1) {
+          head += segment("Winkel", "data-promo-store", promoStore, [["", "Alle winkels"], ["Albert Heijn", "Albert Heijn"], ["Lidl", "Lidl"]]);
+        }
+      }
     }
-    ["Albert Heijn", "Lidl"].forEach(function (store) {
-      var rows = promos.offers.filter(function (o) { return o.store === store; });
-      if (!rows.length) { return; }
-      rows.sort(function (a, b) { return a.products[0].name.localeCompare(b.products[0].name) || a.title.localeCompare(b.title); });
-      body += '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>' + esc(store) + "</span><span>" + rows.length + '</span></div><div class="hs-group">' +
-        rows.map(promoRow).join("") + "</div></div>";
-    });
-    var muted = promos.muted.length ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Geen promo’s voor</span></div><div class="hs-group">' +
+    var muted = promoFilter === "mine" && promos.muted.length ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Geen promo’s voor</span></div><div class="hs-group">' +
       promos.muted.map(function (p) {
         return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(p.name) + '</span></span><button class="text-button" type="button" data-promo-unmute="' + esc(p.id) + '">Weer tonen</button></div>';
       }).join("") + "</div></div>" : "";
-    return head + body + muted;
+    return head + '<div id="promo-rows" class="view">' + promoRowsHtml() + "</div>" + muted;
+  }
+
+  function segment(label, attr, current, options) {
+    return '<div class="hs-segmented" role="group" aria-label="' + label + '">' + options.map(function (o) {
+      return '<button type="button" ' + attr + '="' + o[0] + '" aria-pressed="' + (o[0] === current) + '">' + o[1] + "</button>";
+    }).join("") + "</div>";
+  }
+  function promoStores() {
+    return ["Albert Heijn", "Lidl"].filter(function (s) { return promos.offers.some(function (o) { return o.store === s; }); });
+  }
+  function plain(text) { return String(text).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, ""); }
+
+  function promoRowsHtml() {
+    var all = promoFilter === "all", stores = promoStores();
+    var words = all ? plain(promoQuery).split(/\s+/).filter(Boolean) : [];
+    // A store that has nothing this time must not leave the page empty.
+    var only = all && stores.length > 1 ? promoStore : "";
+    var shown = promos.offers.filter(function (o) {
+      if (!all && !o.products.length) { return false; }
+      if (only && o.store !== only) { return false; }
+      var hay = plain([o.title, o.deal, o.detail].concat(o.products.map(function (p) { return p.name; })).join(" "));
+      return words.every(function (w) { return hay.indexOf(w) !== -1; });
+    });
+    if (!shown.length) {
+      return '<div class="notice"><p>' + (!promos.checked && !promos.offers.length ? "Er is nog niet gezocht. Dat gebeurt elke dag vanaf 9 uur, of tik op Nu zoeken."
+        : words.length ? "Geen promo’s gevonden voor “" + esc(promoQuery) + "”."
+        : promos.offers.length ? "Nu geen promo’s voor wat je geregeld koopt." : "Er zijn nu geen promo’s gevonden.") + "</p></div>";
+    }
+    var body = "";
+    stores.forEach(function (store) {
+      var rows = shown.filter(function (o) { return o.store === store; });
+      if (!rows.length) { return; }
+      if (!all) { rows.sort(function (a, b) { return a.products[0].name.localeCompare(b.products[0].name) || a.title.localeCompare(b.title); }); }
+      body += '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>' + esc(store) + "</span><span>" + rows.length + '</span></div><div class="hs-group">' +
+        rows.map(all ? promoRowAll : promoRow).join("") + "</div></div>";
+    });
+    return body;
+  }
+
+  function promoDeal(o) {
+    var value = o.deal || (o.price != null ? euro(o.price) : "");
+    return '<span class="promo-deal">' + (value ? '<span class="saving">' + esc(value) + "</span>" : "") +
+      '<span class="promo-when">' + esc(validity(o)) + (o.activate ? " · eerst activeren" : "") + "</span></span>";
+  }
+  function promoAddButton(o) {
+    var p = o.products[0], name = p ? p.name : o.title;
+    if (p ? p.on_list : o.on_list) {
+      return '<span class="hs-round" aria-label="Staat al op de lijst" title="Staat al op de lijst">' + TICK + "</span>";
+    }
+    return '<button class="hs-round" type="button" ' + (p ? 'data-add-product="' + esc(p.id) : 'data-promo-add="' + esc(o.id)) + '" aria-label="' + esc(name) + ' op de lijst zetten">' + PLUS + "</button>";
+  }
+
+  // In the full list the store's own title leads; what you buy yourself is a tag.
+  function promoRowAll(o) {
+    var many = o.products.length > 1;
+    return '<div class="hs-row promo-row"><button class="row-button" type="button" data-promo="' + esc(o.id) + '">' +
+      '<span class="hs-row-main"><span class="promo-name">' + esc(o.title) + "</span>" +
+      (o.products.length ? '<span class="promo-title">Vaak gekocht: ' + esc(o.products.map(function (p) { return p.name; }).join(", ")) + "</span>" : "") +
+      promoDeal(o) + "</span>" + (many ? CHEVRON : "") + "</button>" + (many ? "" : promoAddButton(o)) + "</div>";
   }
 
   function promoRow(o) {
     var names = o.products.map(function (p) { return p.name; }).join(", ");
-    var value = o.deal || (o.price != null ? euro(o.price) : "");
-    var add = "";
-    if (o.products.length === 1) {
-      var p = o.products[0];
-      add = p.on_list ? '<span class="hs-round" aria-label="Staat al op de lijst" title="Staat al op de lijst">' + TICK + "</span>"
-        : '<button class="hs-round" type="button" data-add-product="' + esc(p.id) + '" aria-label="' + esc(p.name) + ' op de lijst zetten">' + PLUS + "</button>";
-    }
+    var add = o.products.length === 1 ? promoAddButton(o) : "";
     return '<div class="hs-row promo-row"><button class="row-button" type="button" data-promo="' + esc(o.id) + '">' +
       '<span class="hs-row-main"><span class="hs-row-name">' + esc(names) + "</span>" +
       '<span class="promo-title">' + esc(o.title) + "</span>" +
-      '<span class="promo-deal">' + (value ? '<span class="saving">' + esc(value) + "</span>" : "") +
-      '<span class="promo-when">' + esc(validity(o)) + (o.activate ? " · eerst activeren" : "") + "</span></span></span>" +
+      promoDeal(o) + "</span>" +
       (add ? "" : CHEVRON) + "</button>" + add + "</div>";
   }
 
@@ -301,6 +355,8 @@
       '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
       '<dl class="share-facts">' + facts.map(function (f) { return "<dt>" + f[0] + "</dt><dd>" + esc(f[1]) + "</dd>"; }).join("") + "</dl>" +
       (o.activate ? '<p class="sheet-note">Activeer deze eerst zelf in de ' + activateIn(o) + ". De add-on doet dat niet.</p>" : "") +
+      (o.products.length ? "" : '<div class="sheet-actions">' + (o.on_list ? '<span class="sheet-note">Staat al op de lijst</span>'
+        : '<button class="pill-button" type="button" data-promo-add="' + esc(o.id) + '">Op de lijst</button>') + "</div>") +
       o.products.map(function (p) {
         return '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Voor ' + esc(p.name) + '</span></div><div class="sheet-actions">' +
           (p.on_list ? '<span class="sheet-note">Staat al op de lijst</span>' : '<button class="pill-button" type="button" data-add-product="' + esc(p.id) + '">Op de lijst</button>') +
@@ -467,6 +523,11 @@
   }
 
   document.addEventListener("input", function (event) {
+    if (event.target.id === "promo-search") {
+      promoQuery = event.target.value.trim();
+      document.getElementById("promo-rows").innerHTML = promoRowsHtml();
+      return;
+    }
     if (event.target.id !== "product-search") { return; }
     productQuery = event.target.value.trim();
     paintProductRows();
@@ -753,8 +814,20 @@
             loadPromos().then(function () { if (sheet && sheet.mode === "promo") { openPromo(sheet.offer); } });
           }
         });
+    } else if (el.hasAttribute("data-promo-add")) {
+      var offer = promos.offers.filter(function (o) { return o.id === el.getAttribute("data-promo-add"); })[0];
+      if (!offer) { return; }
+      el.disabled = true;
+      act(api("POST", "api/items", { summary: offer.title }).then(function (data) { toast("Op de lijst gezet"); return data; }))
+        .then(loadPromos).then(function () { if (sheet && sheet.mode === "promo") { openPromo(sheet.offer); } });
+    } else if (el.hasAttribute("data-promo-filter")) {
+      promoFilter = el.getAttribute("data-promo-filter");
+      render();
+    } else if (el.hasAttribute("data-promo-store")) {
+      promoStore = el.getAttribute("data-promo-store");
+      render();
     } else if (el.hasAttribute("data-open-promos")) {
-      view = "regulars"; productsMode = "promos";
+      view = "regulars"; productsMode = "promos"; promoFilter = "mine";
       loadPromos(); render(); window.scrollTo(0, 0);
     } else if (el.hasAttribute("data-promo")) {
       openPromo(el.getAttribute("data-promo"));
@@ -888,7 +961,7 @@
       if (newName) { doMerge(sheet.ids, newName); }
       return;
     }
-    if (event.target.id === "product-search-form") {
+    if (event.target.id === "product-search-form" || event.target.id === "promo-search-form") {
       event.preventDefault();
       return;
     }

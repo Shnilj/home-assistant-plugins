@@ -64,6 +64,10 @@ class PromoClaude(FakeClaude):
         return [{"title": "Skyr aardbei", "size": "450 g", "deal": "-20%", "price": 1.19, "note": ""}]
 
 
+def mine(view):
+    return [o for o in view["offers"] if o["products"]]
+
+
 def coupon(title, end="2026-12-31T23:59:00Z", **extra):
     return dict({"title": title, "offerTitle": "-25%", "startValidityDate": "2026-12-20T00:00:00Z",
                  "endValidityDate": end, "isActivated": False}, **extra)
@@ -215,7 +219,7 @@ def test_folder_is_read_once_and_a_bad_page_is_skipped(tmp_path):
     ctl.find_promos()
     assert claude.pages == [4, 1] and session.images == 6
     view = ctl.promos_view()
-    assert view["sources"]["folder"]["ok"] and view["offers"][0]["price"] == 1.19
+    assert view["sources"]["folder"]["ok"] and mine(view)[0]["price"] == 1.19
     clock.at = datetime(2026, 12, 23, 9, 30)
     ctl.find_promos()
     assert claude.pages == [4, 1]
@@ -242,7 +246,7 @@ def test_one_bundled_notification_and_only_once(tmp_path):
 def test_offers_never_mention_what_was_paid(tmp_path):
     ctl, *_ = setup(tmp_path, [coupon("Skyr")])
     ctl.find_promos()
-    offer = ctl.promos_view()["offers"][0]
+    offer = mine(ctl.promos_view())[0]
     assert set(offer["products"][0]) == {"id", "name", "on_list"}
 
 
@@ -264,7 +268,7 @@ def test_a_failing_source_keeps_yesterdays_offers(tmp_path):
     clock.at = datetime(2026, 12, 23, 9, 30)
     ctl.find_promos()
     view = ctl.promos_view()
-    assert len(view["offers"]) == 1
+    assert len(mine(view)) == 1
     assert view["sources"]["coupons"] == {"ok": False, "count": 1, "error": "stuk"}
     assert ctl.promos_due()  # nothing worked: try again next round
 
@@ -281,11 +285,11 @@ def test_wrong_match_and_mute_stick(tmp_path):
     ctl, lidl, ha, claude, clock = setup(tmp_path, [coupon("Skyr"), coupon("Proteïnereep")])
     ctl.find_promos()
     client = create_app(ctl).test_client()
-    offers = {o["title"]: o for o in client.get("/api/promos").get_json()["offers"]}
+    offers = {o["title"]: o for o in mine(client.get("/api/promos").get_json())}
     skyr, bar = offers["Skyr"], offers["Proteïnereep"]
     assert client.post("/api/promos/unmatch", json={"offer_id": skyr["id"], "product_id": skyr["products"][0]["id"]}).status_code == 200
     body = client.post("/api/promos/mute", json={"product_id": bar["products"][0]["id"]}).get_json()
-    assert body["offers"] == [] and [m["name"] for m in body["muted"]] == ["Proteïnereep"]
+    assert mine(body) == [] and [m["name"] for m in body["muted"]] == ["Proteïnereep"]
     # The same coupon in another week: still not for this product.
     lidl.raw = {"sections": [{"coupons": [coupon("Skyr", end="2027-01-10T00:00:00Z")]}]}
     clock.at = datetime(2027, 1, 2, 9, 30)
@@ -296,9 +300,9 @@ def test_wrong_match_and_mute_stick(tmp_path):
 def test_merging_products_takes_the_promos_along(tmp_path):
     ctl, *_ = setup(tmp_path, [coupon("Skyr"), coupon("Proteïnereep")])
     ctl.find_promos()
-    ids = {p["name"]: p["id"] for o in ctl.promos_view()["offers"] for p in o["products"]}
+    ids = {p["name"]: p["id"] for o in mine(ctl.promos_view()) for p in o["products"]}
     ctl.merge_products(list(ids.values()), "Skyr")
-    assert {p["name"] for o in ctl.promos_view()["offers"] for p in o["products"]} == {"Skyr"}
+    assert {p["name"] for o in mine(ctl.promos_view()) for p in o["products"]} == {"Skyr"}
 
 
 def test_due_once_a_day_by_day(tmp_path):
@@ -320,7 +324,7 @@ def test_on_list_is_seen_and_survives_a_restart(tmp_path):
     ctl.find_promos()
     ha.add("Skyr")
     again = Controller(Store(str(tmp_path / "config")), ha=ha, clock=clock)
-    assert again.promos_view()["offers"][0]["products"][0]["on_list"]
+    assert mine(again.promos_view())[0]["products"][0]["on_list"]
     assert again.view()["summary"]["promos"] == 1
 
 
@@ -332,3 +336,15 @@ def test_claude_pairs_are_checked(monkeypatch):
     offers = [make_offer("Lidl", "coupon", "Skyr {x}", "-25%")]
     assert claude.match_promos(offers, [{"id": "p", "name": "Skyr", "texts": ["SKYR"]}]) == [(offers[0]["id"], "p")]
     assert claude.match_promos([], []) == []
+
+
+def test_everything_is_listed_also_what_matches_nothing(tmp_path):
+    ctl, _, ha, _, _ = setup(tmp_path, [coupon("Skyr"), coupon("Tandpasta")])
+    ctl.find_promos()
+    ha.add("tandpasta")
+    offers = {o["title"]: o for o in ctl.promos_view()["offers"]}
+    assert offers["Tandpasta"]["products"] == [] and offers["Tandpasta"]["on_list"]
+    assert [p["name"] for p in offers["Skyr"]["products"]] == ["Skyr"]
+    ctl.mute_promos(offers["Skyr"]["products"][0]["id"], True)  # muted: still in the full list
+    assert len(ctl.promos_view()["offers"]) == 2 and mine(ctl.promos_view()) == []
+    assert ctl.view()["summary"]["promos"] == 0

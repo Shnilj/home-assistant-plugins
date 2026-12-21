@@ -80,6 +80,10 @@ in `promos/raw/`.
 There is no comparison with what you paid: one product can cover articles of
 very different prices, so the promo price is shown as is.
 
+*Vaak gekocht* shows the matches; *Alle promo's* shows every promotion that was
+found, with search and a store filter, also when nothing matched. There, **+**
+puts the promotion itself on the list when it is not for a product you know.
+
 Tap a promotion to put the product on your list, to say it does not belong to
 that product (remembered for that deal), or to get no promotions for it at all.
 

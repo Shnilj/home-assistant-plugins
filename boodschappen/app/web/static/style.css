@@ -192,6 +192,7 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 /* promotions */
 .promo-row .hs-row-main { padding: 10px 0; }
 .promo-row .hs-row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.promo-name { font-size: 15px; line-height: 20px; font-weight: 500; color: var(--ink); overflow-wrap: anywhere; }
 .promo-title { font-size: 13px; line-height: 18px; color: var(--ink-muted); overflow-wrap: anywhere; }
 .promo-deal { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; margin-top: 2px; }
 .promo-deal .saving { white-space: normal; }
