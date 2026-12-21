@@ -71,6 +71,14 @@ class FakeHA:
             if item["uid"] == uid:
                 item["status"] = "completed" if completed else "needs_action"
 
+    def rename(self, uid, summary):
+        for item in self.list:
+            if item["uid"] == uid:
+                item["summary"] = summary
+
+    def remove(self, uid):
+        self.list = [i for i in self.list if i["uid"] != uid]
+
     def status_of(self, summary):
         return next(i["status"] for i in self.list if i["summary"] == summary)
 
@@ -923,3 +931,35 @@ def test_products_overview_merge_and_not_grocery(tmp_path):
     assert client.get("/api/products/overview").get_json() == {"products": []}
     assert client.post("/api/products/merge", json={"ids": ["a"], "name": "x"}).status_code == 400
     assert client.post("/api/products/nope/not-grocery").status_code == 404
+
+
+# -- editing list items ----------------------------------------------------
+
+def test_rename_and_remove_list_items(tmp_path):
+    ctl, _, ha = make(tmp_path, [], ["melk", "brood"])
+    ctl.store.product("Halfvolle melk")
+    client = create_app(ctl).test_client()
+    state = client.get("/api/state").get_json()
+    assert state["product_names"] == ["Halfvolle melk"]
+    r = client.post("/api/items/u0/rename", json={"summary": "Halfvolle melk"})
+    assert r.status_code == 200 and ha.list[0]["summary"] == "Halfvolle melk"
+    assert client.post("/api/items/u0/rename", json={"summary": " "}).status_code == 400
+    r = client.post("/api/items/u1/remove")
+    assert [i["summary"] for i in ha.list] == ["Halfvolle melk"]
+    assert r.get_json()["summary"]["open"] == 1
+
+
+def test_ha_rename_and_remove_calls():
+    from app.homeassistant import HomeAssistant
+    calls = []
+
+    class S:
+        def post(self, url, headers=None, json=None, timeout=None):
+            calls.append((url.rsplit("/", 1)[1], json))
+            return FakeResponse(200, {})
+    FakeResponse.content = b""
+    ha = HomeAssistant("todo.shopping_list", token="t", session=S())
+    ha.rename("u1", "Melk")
+    ha.remove("u1")
+    assert calls == [("update_item", {"item": "u1", "rename": "Melk", "entity_id": "todo.shopping_list"}),
+                     ("remove_item", {"item": ["u1"], "entity_id": "todo.shopping_list"})]

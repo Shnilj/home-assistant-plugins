@@ -778,6 +778,23 @@ class Controller:
         with self._lock:
             self.ha.add(summary)
 
+    def rename_item(self, uid, summary):
+        summary = " ".join(str(summary or "").split())
+        if not summary:
+            raise ValueError("Een item heeft een naam nodig.")
+        with self._lock:
+            self.ha.rename(uid, summary)
+            info = self.state["checked"].get(uid)
+            if info:
+                info["summary"] = summary
+                self.store.save()
+
+    def remove_item(self, uid):
+        with self._lock:
+            self.ha.remove(uid)
+            if self.state["checked"].pop(uid, None) is not None:
+                self.store.save()
+
     def add_product(self, pid):
         with self._lock:
             name = self.store.product_name(pid)
@@ -819,6 +836,7 @@ class Controller:
                 "open": open_items,
                 "done": done,
                 "regulars": regulars[:30],
+                "product_names": sorted((p["name"] for p in self.state["products"].values()), key=str.lower),
                 "receipts": [_receipt_summary(r) for r in reversed(receipts[-25:])],
                 "status": dict(
                     self.status,

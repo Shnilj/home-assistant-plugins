@@ -83,5 +83,11 @@ class HomeAssistant:
     def add(self, summary):
         self._call("add_item", {"item": summary})
 
+    def rename(self, uid, summary):
+        self._call("update_item", {"item": uid, "rename": summary})
+
+    def remove(self, uid):
+        self._call("remove_item", {"item": [uid]})
+
     def set_status(self, uid, completed):
         self._call("update_item", {"item": uid, "status": "completed" if completed else "needs_action"})

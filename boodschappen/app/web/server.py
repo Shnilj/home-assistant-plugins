@@ -182,6 +182,17 @@ def create_app(controller, upload=None):
             controller.add(body.get("summary"))
         return jsonify(view())
 
+    @app.post("/api/items/<path:uid>/rename")
+    def api_rename_item(uid):
+        body = request.get_json(silent=True) or {}
+        controller.rename_item(uid, body.get("summary"))
+        return jsonify(view())
+
+    @app.post("/api/items/<path:uid>/remove")
+    def api_remove_item(uid):
+        controller.remove_item(uid)
+        return jsonify(view())
+
     @app.post("/api/items/<path:uid>/done")
     def api_done(uid):
         body = request.get_json(silent=True) or {}

@@ -143,7 +143,8 @@
     var sub = done && item.raw ? '<span class="hs-row-sub">' + esc(item.raw) + (item.date ? " · " + esc(day(item.date)) : "") + "</span>" : "";
     return '<div class="hs-row' + (done ? " is-done" : "") + '">' +
       '<button class="hs-check" type="button" role="checkbox" aria-checked="' + (done ? "true" : "false") + '" data-uid="' + esc(item.uid) + '" aria-label="' + esc(item.summary) + (done ? " terugzetten" : " afvinken") + '">' + CHECK + "</button>" +
-      '<span class="hs-row-main"><span class="hs-row-name">' + esc(item.summary) + "</span>" + sub + "</span></div>";
+      '<button class="row-button" type="button" data-item="' + esc(item.uid) + '" data-summary="' + esc(item.summary) + '" aria-label="' + esc(item.summary) + ' aanpassen of verwijderen">' +
+      '<span class="hs-row-main"><span class="hs-row-name">' + esc(item.summary) + "</span>" + sub + "</span></button></div>";
   }
 
   function renderList() {
@@ -151,7 +152,8 @@
     var done = state.done.map(function (i) { return row(i, true); }).join("");
     return notices(false) + summaryCard() + question() +
       '<form class="add-row" id="add-form">' +
-      '<input id="add-input" type="text" autocomplete="off" placeholder="Iets toevoegen" aria-label="Iets toevoegen aan de lijst">' +
+      '<input id="add-input" type="text" autocomplete="off" list="product-names" placeholder="Iets toevoegen" aria-label="Iets toevoegen aan de lijst">' +
+      '<datalist id="product-names">' + (state.product_names || []).map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join("") + "</datalist>" +
       '<button class="hs-round is-accent" type="submit" aria-label="Toevoegen">' + PLUS + "</button>" +
       '<button class="hs-round" type="button" data-pick-receipt aria-label="Ticket toevoegen (foto of PDF)" title="Ticket toevoegen">' + RECEIPT + "</button></form>" +
       '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Te kopen</span><span>' + state.open.length + "</span></div>" +
@@ -616,6 +618,14 @@
         .catch(function (err) { toast(err.message); });
     } else if (el.hasAttribute("data-lidl-connect")) {
       openLidlSheet();
+    } else if (el.hasAttribute("data-item")) {
+      openItemSheet(el.getAttribute("data-item"), el.getAttribute("data-summary"));
+    } else if (el.hasAttribute("data-item-to")) {
+      renameItem(el.getAttribute("data-item-to"));
+    } else if (el.hasAttribute("data-item-remove")) {
+      var gone = sheet.name;
+      act(api("POST", "api/items/" + encodeURIComponent(sheet.uid) + "/remove"))
+        .then(function () { closeSheet(); toast(gone + " verwijderd"); });
     } else if (el.hasAttribute("data-products-mode")) {
       productsMode = el.getAttribute("data-products-mode");
       selecting = false; selected = {};
@@ -692,6 +702,12 @@
       if (!name) { return; }
       act(api("POST", "api/products/" + encodeURIComponent(sheet.pid), { name: name }))
         .then(function () { ticketCache = {}; closeSheet(); reopenTicket(); if (allProducts) { loadProducts(); } toast("Opgeslagen"); });
+      return;
+    }
+    if (event.target.id === "item-form") {
+      event.preventDefault();
+      var itemName = document.getElementById("item-input").value.trim();
+      if (itemName && itemName !== sheet.name) { renameItem(itemName); } else { closeSheet(); }
       return;
     }
     if (event.target.id === "merge-form") {
@@ -896,6 +912,48 @@
       '<button class="pill-button" type="submit">Koppel</button></form>' +
       '<p class="sheet-note">Je logt in bij Albert Heijn zelf: de add-on ziet je wachtwoord nooit.</p>'
     );
+  }
+
+  function openItemSheet(uid, summary) {
+    sheet = { mode: "item", uid: uid, name: summary, query: summary };
+    api("GET", "api/products").then(function (data) {
+      productList = data.products || [];
+      renderItemSheet();
+    }).catch(function () { productList = []; renderItemSheet(); });
+  }
+  function itemResults() {
+    var q = sheet.query.toLowerCase().trim();
+    var words = q.split(/\s+/).filter(Boolean);
+    var hits = productList.filter(function (p) {
+      var n = p.name.toLowerCase();
+      return p.name !== sheet.name && words.some(function (w) { return n.indexOf(w) !== -1; });
+    }).slice(0, 8);
+    return hits.map(function (p) {
+      return '<div class="hs-row"><button class="row-button" type="button" data-item-to="' + esc(p.name) + '">' +
+        '<span class="hs-row-main"><span class="hs-row-name">' + esc(p.name) + "</span></span></button></div>";
+    }).join("") || '<div class="empty-row">Geen bestaand product dat erop lijkt. Typ om te zoeken.</div>';
+  }
+  function renderItemSheet() {
+    openSheet(
+      '<div class="sheet-head"><div><div class="hs-eyebrow">Op de lijst</div>' +
+      '<h2 id="sheet-title" class="sheet-title">' + esc(sheet.name) + "</h2></div>" +
+      '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
+      '<form id="item-form" class="add-row"><input id="item-input" type="text" autocomplete="off" aria-label="Naam op de lijst" value="' + esc(sheet.name) + '">' +
+      '<button class="hs-round is-accent" type="submit" aria-label="Opslaan">' + TICK + "</button></form>" +
+      '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Of kies een bestaand product</span><span></span></div>' +
+      '<div class="hs-group sheet-results" id="item-results">' + itemResults() + "</div></div>" +
+      '<div class="sheet-actions"><button class="text-button is-danger" type="button" data-item-remove>Verwijderen van de lijst</button></div>' +
+      '<p class="sheet-note">Een bestaande productnaam helpt het afvinken: het ticket noemt het product dan op dezelfde manier.</p>'
+    );
+    var field = document.getElementById("item-input");
+    field.addEventListener("input", function () {
+      sheet.query = field.value;
+      document.getElementById("item-results").innerHTML = itemResults();
+    });
+  }
+  function renameItem(name) {
+    act(api("POST", "api/items/" + encodeURIComponent(sheet.uid) + "/rename", { summary: name }))
+      .then(function () { closeSheet(); toast("Aangepast: " + name); });
   }
 
   function relabel(name) {

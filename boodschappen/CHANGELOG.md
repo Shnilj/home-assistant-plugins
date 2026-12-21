@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.8.1 — 2026-12-21
+
+**Edit the shopping list itself.** Tap an item on *Lijst* (open or bought):
+
+- rename it,
+- or swap it for an existing product: matching products are suggested as
+  you type, so the list uses the same names as your receipts and ticks off
+  more reliably,
+- or remove it from the list.
+
+The add field suggests your existing products while you type.
+
 ## 0.8.0 — 2026-12-21
 
 **Producten: every product, to go through and tidy.** The *Vaak gekocht* tab
