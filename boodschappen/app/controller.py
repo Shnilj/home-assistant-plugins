@@ -20,6 +20,7 @@ import hashlib
 import logging
 import re
 import threading
+import time
 import unicodedata
 from difflib import SequenceMatcher
 from datetime import datetime, timedelta
@@ -36,6 +37,7 @@ from .store import now
 LOG = logging.getLogger("boodschappen.controller")
 
 BATCH = 80
+LOGIN_TTL = 30 * 60
 
 
 class NotFound(KeyError):
@@ -104,6 +106,45 @@ class Controller:
         self.store.rebuild_purchases()
         self.store.save()
         return items
+
+    # -- signing in to Lidl Plus from the panel ----------------------------
+
+    def lidl_login_start(self):
+        if not self.lidl:
+            raise ValueError("Lidl Plus is niet beschikbaar in deze add-on.")
+        url, state, verifier = self.lidl.login_url()
+        now_ = time.time()
+        self._logins = {k: v for k, v in getattr(self, "_logins", {}).items() if now_ - v[1] < LOGIN_TTL}
+        self._logins[state] = (verifier, now_)
+        return {"url": url, "state": state}
+
+    def lidl_login_finish(self, pasted, state=None):
+        """``pasted``: the com.lidlplus.app://callback?code=… address, or just the code."""
+        text = str(pasted or "").strip()
+        found = re.search(r"[?&]code=([^&\s'\"]+)", text)
+        code = found.group(1) if found else (text if re.fullmatch(r"[A-Za-z0-9._-]{16,}", text) else "")
+        if not code:
+            raise ValueError("Ik vond geen code. Plak het hele adres dat begint met com.lidlplus.app://callback?code=")
+        got_state = re.search(r"[?&]state=([^&\s'\"]+)", text)
+        logins = getattr(self, "_logins", {})
+        key_ = (got_state.group(1) if got_state else None) or state
+        if key_ not in logins and logins:
+            key_ = max(logins, key=lambda k: logins[k][1])
+        if key_ not in logins:
+            raise ValueError("Deze inlogpoging is verlopen. Tik opnieuw op 'Open de Lidl-login'.")
+        verifier = logins.pop(key_)[0]
+        self.lidl.exchange_code(code, verifier)
+        self.status.update(lidl="ok", error=None)
+        self.store.log("Lidl Plus gekoppeld")
+        self.store.save()
+        threading.Thread(target=self._sync_quietly, name="first-sync", daemon=True).start()
+        return {"ok": True}
+
+    def _sync_quietly(self):
+        try:
+            self.sync()
+        except Exception:  # noqa: BLE001
+            LOG.exception("Eerste sync na koppelen mislukt")
 
     # -- uploads -----------------------------------------------------------
 

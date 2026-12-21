@@ -620,3 +620,66 @@ def test_insights(tmp_path):
     # only the recent ticket was checked against the list: skyr on it, chips not
     assert d["list"] == {"receipts": 1, "on_list": 1, "off_list": 1, "share": 0.5, "impulse": []}
     assert create_app(ctl).test_client().get("/api/insights").status_code == 200
+
+
+# -- signing in to Lidl Plus from the panel --------------------------------
+
+class TokenSession(FakeSession):
+    def __init__(self):
+        super().__init__()
+        self.exchanged = []
+
+    def post(self, url, **kw):
+        data = kw["data"]
+        if data.get("grant_type") == "authorization_code":
+            self.exchanged.append(data)
+            if data["code"] == "BAD":
+                return FakeResponse(400, {})
+            return FakeResponse(200, {"access_token": "a", "expires_in": 600, "refresh_token": "fresh"})
+        return super().post(url, **kw)
+
+
+def test_login_url_and_exchange(tmp_path):
+    import base64, hashlib
+    from urllib.parse import parse_qs, urlparse
+    session = TokenSession()
+    client = LidlClient("", country="BE", language="nl", token_path=str(tmp_path / "t.json"), session=session)
+    assert not client.configured
+    url, state, verifier = client.login_url()
+    q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+    assert url.startswith("https://accounts.lidl.com/connect/authorize?")
+    assert q["client_id"] == "LidlPlusNativeClient" and q["redirect_uri"] == "com.lidlplus.app://callback"
+    assert q["scope"] == "openid profile offline_access lpprofile lpapis"
+    assert q["Country"] == "BE" and q["language"] == "nl-BE" and q["state"] == state
+    expected = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    assert q["code_challenge"] == expected and q["code_challenge_method"] == "S256"
+    assert client.exchange_code("ABC", verifier) == "fresh"
+    assert session.exchanged[0]["code_verifier"] == verifier
+    assert client.configured and json.load(open(tmp_path / "t.json"))["refresh_token"] == "fresh"
+    # survives a restart with the option still empty
+    assert LidlClient("", token_path=str(tmp_path / "t.json"), session=FakeSession())._refresh == "fresh"
+    with pytest.raises(LidlAuthError):
+        client.exchange_code("BAD", verifier)
+
+
+def test_controller_login_flow(tmp_path):
+    session = TokenSession()
+    lidl = LidlClient("", token_path=str(tmp_path / "t.json"), session=session)
+    store = Store(str(tmp_path / "c"))
+    ctl = Controller(store, lidl=lidl, ha=FakeHA([]), clock=lambda: NOW)
+    ctl._sync_quietly = lambda: None
+    started = ctl.lidl_login_start()
+    pasted = "Failed to launch 'com.lidlplus.app://callback?code=9F8E7D6C5B4A39281716&scope=openid&state=%s' because" % started["state"]
+    assert ctl.lidl_login_finish(pasted) == {"ok": True}
+    assert session.exchanged[-1]["code"] == "9F8E7D6C5B4A39281716"
+    assert ctl.status["lidl"] == "ok"
+    with pytest.raises(ValueError):  # that attempt is used up
+        ctl.lidl_login_finish("com.lidlplus.app://callback?code=ABCDEF0123456789ABCD")
+    ctl.lidl_login_start()
+    assert ctl.lidl_login_finish("ABCDEF0123456789ABCDEF")["ok"]  # a bare code works too
+    with pytest.raises(ValueError):
+        ctl.lidl_login_finish("hallo")
+    client = create_app(ctl).test_client()
+    assert "url" in client.post("/api/lidl/login").get_json()
+    r = client.post("/api/lidl/code", json={"pasted": "com.lidlplus.app://callback?code=BAD"})
+    assert r.status_code == 502

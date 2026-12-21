@@ -17,6 +17,7 @@ from .. import VERSION
 from ..claude import ClaudeError
 from ..controller import NotFound
 from ..homeassistant import HomeAssistantError
+from ..lidl import LidlError
 
 LOG = logging.getLogger("boodschappen.web")
 STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
@@ -101,6 +102,15 @@ def create_app(controller, upload=None):
     def api_receipt(receipt_id):
         return jsonify(controller.receipt_detail(receipt_id))
 
+    @app.post("/api/lidl/login")
+    def api_lidl_login():
+        return jsonify(controller.lidl_login_start())
+
+    @app.post("/api/lidl/code")
+    def api_lidl_code():
+        body = request.get_json(silent=True) or {}
+        return jsonify(dict(controller.lidl_login_finish(body.get("pasted"), body.get("state")), **view()))
+
     @app.get("/api/insights")
     def api_insights():
         return jsonify(controller.insights())
@@ -160,6 +170,10 @@ def create_app(controller, upload=None):
 
     @app.errorhandler(HomeAssistantError)
     def ha_error(err):
+        return jsonify({"error": str(err)}), 502
+
+    @app.errorhandler(LidlError)
+    def lidl_error(err):
         return jsonify({"error": str(err)}), 502
 
     @app.errorhandler(ClaudeError)

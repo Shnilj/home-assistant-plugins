@@ -5,8 +5,10 @@ by the lidl-plus project (github.com/Andre0512/lidl-plus), and can stop
 working whenever Lidl changes them.
 
 Signing in needs a real browser (Lidl uses reCAPTCHA), so this client never
-signs in. You make a refresh token once on a computer, paste it in the add-on
-options, and from then on the client trades it for short-lived access tokens.
+types a password. Either the panel builds the login link, the person signs in
+in their own browser and pastes back where it ended (``login_url`` and
+``exchange_code``), or a refresh token made elsewhere is pasted in the
+options. From then on the client trades it for short-lived access tokens.
 **Every trade hands back a new refresh token and may retire the old one**, so
 the newest one is written to ``token_path`` (in ``/data``) and wins over the
 option for as long as the option itself is not changed.
@@ -15,16 +17,20 @@ option for as long as the option itself is not changed.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import os
 import time
+from urllib.parse import quote, urlencode
 
 import requests
 
 LOG = logging.getLogger("boodschappen.lidl")
 
 AUTH_URL = "https://accounts.lidl.com/connect/token"
+AUTHORIZE_URL = "https://accounts.lidl.com/connect/authorize"
+REDIRECT_URI = "com.lidlplus.app://callback"
 TICKETS_URL = "https://tickets.lidlplus.com/api/{version}/{country}/tickets"
 CLIENT_ID = "LidlPlusNativeClient"
 TIMEOUT = 20
@@ -80,6 +86,64 @@ class LidlClient:
     @property
     def configured(self):
         return bool(self._refresh)
+
+    def adopt(self, refresh_token):
+        """Start using a refresh token obtained elsewhere (the panel's login flow)."""
+        self._access = ""
+        self._expires = 0.0
+        self._remember(refresh_token)
+
+    # -- signing in from the panel ----------------------------------------
+
+    def login_url(self):
+        """(url, state, verifier) for signing in to Lidl Plus in an ordinary browser.
+
+        The same OAuth request the app makes (PKCE, redirect to the app's own
+        scheme). The browser cannot follow that last redirect, so the person
+        copies it from the browser's developer tools and pastes it back.
+        """
+        verifier = base64.urlsafe_b64encode(os.urandom(48)).decode().rstrip("=")
+        challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+        state = base64.urlsafe_b64encode(os.urandom(12)).decode().rstrip("=")
+        params = {
+            "client_id": CLIENT_ID,
+            "response_type": "code",
+            "scope": "openid profile offline_access lpprofile lpapis",
+            "redirect_uri": REDIRECT_URI,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+            "state": state,
+            "Country": self.country,
+            "language": "%s-%s" % (self.language, self.country),
+        }
+        return AUTHORIZE_URL + "?" + urlencode(params, quote_via=quote), state, verifier
+
+    def exchange_code(self, code, verifier):
+        """Trade the one-time code from the login for a refresh token, and keep it."""
+        secret = base64.b64encode(("%s:secret" % CLIENT_ID).encode()).decode()
+        try:
+            resp = self.http.post(
+                AUTH_URL,
+                headers={"Authorization": "Basic " + secret,
+                         "Content-Type": "application/x-www-form-urlencoded"},
+                data={"grant_type": "authorization_code", "code": code,
+                      "redirect_uri": REDIRECT_URI, "code_verifier": verifier},
+                timeout=TIMEOUT,
+            )
+        except requests.RequestException as err:
+            raise LidlError("Lidl is niet bereikbaar: %s" % err) from err
+        if resp.status_code >= 300:
+            raise LidlAuthError(
+                "Lidl aanvaardde de code niet (%s). Een code werkt maar één keer en maar een paar minuten: "
+                "begin opnieuw met inloggen." % resp.status_code
+            )
+        body = resp.json()
+        if not body.get("refresh_token"):
+            raise LidlAuthError("Lidl gaf geen refresh token terug.")
+        self._access = body.get("access_token") or ""
+        self._expires = time.time() + float(body.get("expires_in") or 600) - 60
+        self._remember(body["refresh_token"])
+        return body["refresh_token"]
 
     def _renew(self):
         if not self._refresh:

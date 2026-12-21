@@ -96,26 +96,33 @@ the last digits of your cards and your meal-voucher balance.
 | `upload_key` | — | Key for the share port. Empty: the add-on makes one and shows it under Tickets. |
 | `keep_images` | `false` | Also store shared images and PDFs in `receipts/images/`. |
 
-## Getting a Lidl Plus refresh token
+## Connecting Lidl Plus
 
 Lidl has no public API. The add-on uses the endpoints of the Lidl Plus app, as
 worked out by the open-source [lidl-plus](https://github.com/Andre0512/lidl-plus)
 project. That means it **can stop working whenever Lidl changes the app**.
 
-Signing in needs a real browser, because Lidl uses reCAPTCHA. So you sign in
-once on your own computer and give the add-on the refresh token that comes out:
+**From the panel (easiest):** Tickets → *Koppel Lidl Plus*, on a computer in
+Chrome, Edge or Firefox.
 
-```sh
-pip install "lidl-plus[auth]"
-lidl-plus --language=nl --country=BE auth
-```
+1. *Open de Lidl-login* opens Lidl's own login page in a new tab.
+2. In that tab, open the developer tools (⌥⌘I on a Mac, F12 on Windows) and
+   pick **Console**. Then sign in as in the app: phone or email, password,
+   the code Lidl sends.
+3. The page ends up blank: it tries to hand the login back to the Lidl app,
+   which a computer does not have. The console shows a red line with
+   `com.lidlplus.app://callback?code=…`. Copy that address. (No such line? In
+   **Network**, find the request with *callback* and copy its `location`
+   header.)
+4. Paste it in the panel and tap *Koppel*. The code works once, for a few
+   minutes.
 
-It asks for your phone number or email, your password and the code Lidl
-sends, and prints a refresh token. Paste that into `lidl_refresh_token`.
+You sign in at Lidl itself; the add-on never sees your password.
 
-If that tool's automated login gets stuck on the captcha, check its issue
-tracker for the current workaround. The add-on only needs the resulting token
-and does not care how you got it.
+**From the command line:** `pip install "lidl-plus[auth]"`, then
+`lidl-plus --language=nl --country=BE auth`, and paste the token in the
+`lidl_refresh_token` option. Its browser automation breaks on new Python
+versions (3.15), so prefer the panel.
 
 **The token rotates.** Every time the add-on uses it, Lidl hands back a new one.
 The add-on keeps the newest one privately in `/data` (not in your options,

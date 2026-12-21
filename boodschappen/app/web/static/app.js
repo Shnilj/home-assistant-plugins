@@ -79,10 +79,12 @@
     }
     if (!s.lidl_configured) {
       if (onTickets) {
-        out += '<div class="notice"><h2>Lidl Plus ophalen staat uit</h2><p>Optioneel: met een refresh token in de opties haalt de add-on Lidl-tickets ook zelf op. Delen werkt zonder.</p></div>';
+        out += '<div class="notice"><h2>Lidl Plus ophalen staat uit</h2><p>Optioneel: koppel je Lidl Plus-account en de add-on haalt je Lidl-tickets elk uur zelf op. Delen werkt ook zonder.</p>' +
+          '<div><button class="pill-button" type="button" data-lidl-connect>Koppel Lidl Plus</button></div></div>';
       }
     } else if (s.lidl === "auth" || s.lidl === "error") {
-      out += '<div class="notice is-warning"><h2>Lidl Plus werkt niet</h2><p>' + esc(s.error) + "</p></div>";
+      out += '<div class="notice is-warning"><h2>Lidl Plus werkt niet</h2><p>' + esc(s.error) + "</p>" +
+        (onTickets ? '<div><button class="pill-button" type="button" data-lidl-connect>Opnieuw koppelen</button></div>' : "") + "</div>";
     }
     if (!s.list_ok) {
       out += '<div class="notice is-warning"><h2>De lijst ' + esc(s.entity) + " is niet bereikbaar</h2><p>" + esc(s.error || "Controleer de entiteit in de opties.") + "</p></div>";
@@ -391,6 +393,8 @@
         api("GET", "api/receipts/" + encodeURIComponent(id)).then(function (t) { ticketCache[id] = t; render(); })
           .catch(function (err) { toast(err.message); });
       }
+    } else if (el.hasAttribute("data-lidl-connect")) {
+      openLidlSheet();
     } else if (el.hasAttribute("data-month")) {
       pickedMonth = el.getAttribute("data-month");
       render();
@@ -428,6 +432,20 @@
       if (!name) { return; }
       act(api("POST", "api/products/" + encodeURIComponent(sheet.pid), { name: name }))
         .then(function () { ticketCache = {}; closeSheet(); reopenTicket(); toast("Opgeslagen"); });
+      return;
+    }
+    if (event.target.id === "lidl-form") {
+      event.preventDefault();
+      var pasted = document.getElementById("lidl-pasted").value.trim();
+      if (!pasted) { return; }
+      act(api("POST", "api/lidl/code", { pasted: pasted, state: lidlState }))
+        .then(function () {
+          if (state && state.status && state.status.lidl === "ok") {
+            closeSheet();
+            toast("Lidl Plus gekoppeld. Je tickets worden opgehaald.");
+            setTimeout(load, 8000);
+          }
+        });
       return;
     }
     if (event.target.id === "search-form") {
@@ -544,6 +562,35 @@
     );
     var field = document.getElementById("rename-input");
     field.select();
+  }
+
+  var lidlState = null;
+  function openLidlSheet() {
+    // Get the link first, so it is a real link: a tab opened after an await is a popup browsers block.
+    api("POST", "api/lidl/login").then(function (r) {
+      lidlState = r.state;
+      showLidlSheet(r.url);
+    }).catch(function (err) { toast(err.message); });
+  }
+  function showLidlSheet(url) {
+    var mac = /Mac/.test(navigator.platform || navigator.userAgent);
+    var keys = mac ? "⌥⌘I" : "F12";
+    openSheet(
+      '<div class="sheet-head"><div><div class="hs-eyebrow">Lidl Plus</div>' +
+      '<h2 id="sheet-title" class="sheet-title">Koppel je account</h2>' +
+      '<div class="hs-prompt-sub">Doe dit op een computer, in Chrome, Edge of Firefox. Op een gsm lukt stap 3 niet.</div></div>' +
+      '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
+      '<ol class="steps">' +
+      "<li>Tik op <b>Open de Lidl-login</b>. Er gaat een nieuw tabblad open.</li>" +
+      "<li>Open in dat tabblad meteen de ontwikkelaarstools (<b>" + keys + "</b>) en kies <b>Console</b>. Log daarna in zoals in de app: telefoonnummer of e-mail, wachtwoord, sms-code.</li>" +
+      "<li>Na het inloggen blijft de pagina leeg of hangt ze. In de Console staat dan een rode melding met <code>com.lidlplus.app://callback?code=…</code>. Kopieer dat hele adres. Staat het er niet, zoek dan in <b>Netwerk</b> naar <i>callback</i> en kopieer de <i>location</i>-header.</li>" +
+      "<li>Plak het hieronder en tik op <b>Koppel</b>. Een code werkt maar een paar minuten.</li></ol>" +
+      '<div><a class="pill-button link-button" href="' + esc(url) + '" target="_blank" rel="noopener">Open de Lidl-login</a></div>' +
+      '<form id="lidl-form" class="add-row">' +
+      '<input id="lidl-pasted" type="text" autocomplete="off" spellcheck="false" placeholder="com.lidlplus.app://callback?code=…" aria-label="Adres of code van na het inloggen">' +
+      '<button class="pill-button" type="submit">Koppel</button></form>' +
+      '<p class="sheet-note">De add-on ziet je wachtwoord nooit: je logt in bij Lidl zelf. Hij bewaart alleen de token die Lidl teruggeeft, in zijn eigen privémap.</p>'
+    );
   }
 
   function relabel(name) {

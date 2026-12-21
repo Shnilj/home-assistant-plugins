@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 — 2026-12-21
+
+**Connect Lidl Plus from the panel.** No Python, no command-line tool: under
+Tickets, *Koppel Lidl Plus* gives you Lidl's own login link. Sign in in your
+ordinary browser on a computer, copy the address it ends on
+(`com.lidlplus.app://callback?code=…`, shown in the browser console) and paste
+it back. The add-on trades the code for a refresh token, keeps it in `/data`
+and fetches your tickets straight away.
+
+- The `lidl-plus auth` route stays possible, but its browser automation breaks
+  on new Python versions.
+
 ## 0.5.1 — 2026-12-21
 
 - The monthly chart stacks what discounts saved you (orange) on top of what
