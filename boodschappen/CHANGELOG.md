@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.7.1 — 2026-12-21
+
+**Fix: a shared receipt and the same one fetched from Lidl or AH were both
+kept.** Two causes:
+
+- They only counted as the same purchase at the very same minute and with
+  the exact store name. Now: same chain (Lidl, Lidl Oostkamp, LIDL are one;
+  AH and Albert Heijn are one), same day, within 90 minutes, totals within
+  5 cents.
+- The check only ran when sharing, not when a fetch brought in a receipt you
+  had already shared. Every round now merges such pairs, the existing ones
+  included: the fetched receipt stays (the store's own data), the shared one
+  moves to `receipts/replaced/`.
+- Albert Heijn times were stored in UTC, an hour off. They are now local
+  time (Home Assistant's time zone), and earlier ones are corrected.
+
 ## 0.7.0 — 2026-12-21
 
 **Albert Heijn kassabonnen, fetched like Lidl Plus.**

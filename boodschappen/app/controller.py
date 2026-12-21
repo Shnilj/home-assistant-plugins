@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
 import threading
 import time
@@ -33,7 +34,7 @@ from .lidl import LidlAuthError, LidlError
 from .matching import _same as _same_word
 from .matching import best, key, list_entry_covers, tidy_name, words
 from .receipts import normalize_ah, normalize_lidl
-from .store import now
+from .store import now, read_json, slugify
 
 LOG = logging.getLogger("boodschappen.controller")
 
@@ -116,6 +117,11 @@ class Controller:
             if fresh:
                 self._digest(fresh)
                 LOG.info("%d nieuwe ticket(s) verwerkt", len(fresh))
+            with self._lock:
+                self._fix_ah_dates()
+                if self._merge_duplicates():
+                    self.store.rebuild_purchases()
+                    self.store.save()
             self.status["last_sync"] = now()
             result = {"new": len(fresh)}
             if errors:
@@ -209,16 +215,54 @@ class Controller:
     # -- uploads -----------------------------------------------------------
 
     def _duplicate_of(self, receipt):
-        """An existing receipt for the same purchase: same store, minute and total."""
-        when = (receipt.get("date") or "")[:16]
+        """An existing receipt for the same purchase (see ``same_purchase``)."""
         for other in self.store.receipts():
-            if (
-                (other.get("date") or "")[:16] == when
-                and abs(float(other.get("total") or 0) - float(receipt.get("total") or 0)) < 0.02
-                and (other.get("store") or "").lower() == (receipt.get("store") or "").lower()
-            ):
+            if other.get("id") != receipt.get("id") and same_purchase(other, receipt):
                 return other
         return None
+
+    def _merge_duplicates(self):
+        """A shared receipt and a fetched one for the same purchase: keep the fetched one.
+
+        The fetched one is exact (the store's own data); the shared one was
+        read from a picture. The shared one moves to receipts/replaced/.
+        Hold ``_lock``.
+        """
+        receipts = self.store.receipts()
+        fetched = [r for r in receipts if r.get("source") != "upload"]
+        merged = 0
+        for upload in [r for r in receipts if r.get("source") == "upload"]:
+            twin = next((r for r in fetched if same_purchase(r, upload)), None)
+            if twin is None or not self.store.archive_receipt(upload):
+                continue
+            self.state["evaluated"].pop(upload["id"], None)
+            merged += 1
+            self.store.log("Dubbel ticket opgeruimd: %s %s (gedeeld) = %s (opgehaald)" % (
+                upload.get("store") or "", (upload.get("date") or "")[:16].replace("T", " "),
+                twin.get("store") or ""))
+        return merged
+
+    def _fix_ah_dates(self):
+        """Albert Heijn receipts stored before 0.7.1 kept the UTC time. Hold ``_lock``."""
+        fixed = 0
+        for receipt in self.store.receipts():
+            if not receipt["id"].startswith("ah-") or receipt.get("tz_fixed"):
+                continue
+            raw = read_json(os.path.join(self.store.raw_dir, "%s.json" % slugify(receipt["id"], "x"))) or {}
+            summary = raw.get("summary") or {}
+            if summary.get("dateTime"):
+                new = normalize_ah(raw.get("detail") or {}, summary)["date"]
+                if new and new != receipt.get("date"):
+                    self.store.archive_receipt(receipt)  # the file name holds the old date
+                    replaced = os.path.join(self.store.receipts_dir, "replaced",
+                                            os.path.basename(self.store.receipt_path(receipt)))
+                    if os.path.exists(replaced):
+                        os.unlink(replaced)
+                    receipt["date"] = new
+                    fixed += 1
+            receipt["tz_fixed"] = True
+            self.store.save_receipt(receipt)
+        return fixed
 
     def ingest(self, data, media_type, keep_image=False):
         """A shared receipt image or PDF: read it, then treat it like a fetched ticket."""
@@ -717,6 +761,33 @@ def _near(a, b):
     if _same_word(a, b):
         return True
     return min(len(a), len(b)) >= 5 and SequenceMatcher(None, a, b).ratio() >= 0.75
+
+
+def _family(store):
+    text = (store or "").lower()
+    if "lidl" in text:
+        return "lidl"
+    if "albert" in text or text.strip() == "ah" or text.startswith("ah "):
+        return "ah"
+    return text.strip()
+
+
+def same_purchase(a, b, minutes=90, cents=5):
+    """Two receipts for one purchase: same store chain, same day, close in time, same total.
+
+    The window is wide on purpose: a till prints its own minute, the card slip
+    the next one, and a picture read by Claude may carry either.
+    """
+    if _family(a.get("store")) != _family(b.get("store")):
+        return False
+    try:
+        ta = datetime.fromisoformat(str(a.get("date"))[:19])
+        tb = datetime.fromisoformat(str(b.get("date"))[:19])
+    except ValueError:
+        return False
+    if ta.date() != tb.date() or abs((ta - tb).total_seconds()) > minutes * 60:
+        return False
+    return abs(float(a.get("total") or 0) - float(b.get("total") or 0)) * 100 <= cents
 
 
 def _flat(text):

@@ -16,6 +16,7 @@ only needs its own ``normalize_*`` function.
 
 from __future__ import annotations
 
+import os
 import re
 from datetime import datetime
 from html.parser import HTMLParser
@@ -40,7 +41,20 @@ def amount(value):
         return 0.0
 
 
+def _local_zone():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(os.environ.get("TZ") or "Europe/Brussels")
+    except Exception:  # noqa: BLE001 — no tz database: keep the time as given
+        return None
+
+
 def _date(value):
+    """ISO date-time in local time, without zone: what the receipt itself shows.
+
+    Albert Heijn answers in UTC ("…Z"), Lidl with an offset; both are moved to
+    the household's time zone (TZ, which Home Assistant sets, else Brussels).
+    """
     text = str(value or "").strip()
     if not text:
         return ""
@@ -48,6 +62,10 @@ def _date(value):
         parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
     except ValueError:
         return text[:19]
+    if parsed.tzinfo is not None:
+        zone = _local_zone()
+        if zone is not None:
+            parsed = parsed.astimezone(zone)
     return parsed.replace(tzinfo=None).isoformat(timespec="seconds")
 
 

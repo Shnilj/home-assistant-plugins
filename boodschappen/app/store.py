@@ -152,6 +152,19 @@ class Store:
             handle.write(data)
         return path
 
+    def archive_receipt(self, receipt):
+        """Move a receipt out of the history (into receipts/replaced/), keeping the file."""
+        path = self.receipt_path(receipt)
+        if not os.path.exists(path):
+            found = glob.glob(os.path.join(self.receipts_dir, "*_%s.json" % slugify(receipt["id"], "x")))
+            path = found[0] if found else None
+        if not path:
+            return False
+        folder = os.path.join(self.receipts_dir, "replaced")
+        os.makedirs(folder, exist_ok=True)
+        os.replace(path, os.path.join(folder, os.path.basename(path)))
+        return True
+
     def receipts(self):
         """All receipts, oldest first."""
         out = []

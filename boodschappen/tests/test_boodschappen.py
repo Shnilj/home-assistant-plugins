@@ -794,7 +794,7 @@ class AHSession:
 
 def test_normalize_ah():
     r = normalize_ah(AH_DETAIL, {"id": "R1", "dateTime": "2026-12-20T15:04:00Z", "totalAmount": {"amount": 2.82}})
-    assert r["id"] == "ah-R1" and r["store"] == "Albert Heijn" and r["date"] == "2026-12-20T15:04:00"
+    assert r["id"] == "ah-R1" and r["store"] == "Albert Heijn" and r["date"] == "2026-12-20T16:04:00"  # UTC -> Brussels
     assert r["total"] == 2.82
     assert r["lines"][0] == {"raw": "AH HALFVOLLE MELK", "quantity": 2, "unit": "st", "unit_price": 1.19,
                              "amount": 2.38, "discount": 0, "article_id": "767898"}
@@ -851,3 +851,37 @@ def test_sync_ah_receipts_and_login(tmp_path):
     client = create_app(ctl).test_client()
     assert client.post("/api/ah/login").get_json()["site"] == "be"
     assert client.post("/api/ah/code", json={"pasted": "hoi"}).status_code == 400
+
+
+# -- duplicates between shared and fetched receipts ------------------------
+
+def test_same_purchase():
+    from app.controller import same_purchase
+    a = {"store": "Lidl", "date": "2026-12-19T10:00:00", "total": 12.40}
+    assert same_purchase(a, {"store": "LIDL", "date": "2026-12-19T10:01:00", "total": 12.40})
+    assert same_purchase(a, {"store": "Lidl Oostkamp", "date": "2026-12-19T11:00:00", "total": 12.44})
+    assert not same_purchase(a, {"store": "Lidl", "date": "2026-12-19T10:00:00", "total": 12.60})
+    assert not same_purchase(a, {"store": "Lidl", "date": "2026-12-20T10:00:00", "total": 12.40})
+    assert not same_purchase(a, {"store": "Albert Heijn", "date": "2026-12-19T10:00:00", "total": 12.40})
+    assert same_purchase({"store": "AH", "date": "2026-12-19T10:00:00", "total": 3},
+                         {"store": "Albert Heijn", "date": "2026-12-19T10:30:00", "total": 3})
+
+
+def test_fetch_after_share_keeps_the_fetched_receipt(tmp_path):
+    shared_read = dict(READ, date="2026-12-19T10:01:00", total=3.0)
+    claude = FakeClaude({"SKYR YOGHURT": ("Skyr", None, 0.9), "BANANEN": ("Bananen", None, 0.9),
+                         "BANAAN RFA": ("Bananen", None, 0.9)}, shared_read)
+    tickets = [ticket("T1", "2026-12-19T10:00:00+01:00", ["SKYR YOGHURT", "BANANEN"])]
+    store = Store(str(tmp_path / "c"))
+    lidl = FakeLidl([])
+    ctl = Controller(store, lidl=lidl, ha=FakeHA([]), claude=claude, clock=lambda: NOW)
+    ctl.ingest(JPEG, "image/jpeg")                      # shared first
+    assert [r["id"][:7] for r in store.receipts()] == ["upload-"]
+    lidl.tickets = tickets                               # then Lidl has it too
+    ctl.sync()
+    ids = [r["id"] for r in store.receipts()]
+    assert ids == ["T1"]
+    assert os.listdir(os.path.join(store.receipts_dir, "replaced"))[0].endswith(".json")
+    assert "Dubbel ticket opgeruimd" in " ".join(e["text"] for e in ctl.state["log"])
+    # and sharing it again now is recognised
+    assert ctl.ingest(JPEG + b"x", "image/jpeg")["duplicate"] is True
