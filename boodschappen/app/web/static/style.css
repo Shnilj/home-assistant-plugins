@@ -162,3 +162,18 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 .button-row { display: flex; gap: var(--space-2); flex-wrap: wrap; }
 .hs-row .hs-check + .hs-row-main { padding: 6px 0; }
 .text-button.is-danger { color: var(--ink); text-decoration-color: var(--data-1); }
+
+/* two boxes: cart (left, round) and bought (right, square) */
+.cart-check svg { width: 13px; height: 13px; display: block; }
+.cart-check[aria-checked="false"] svg { display: block; color: var(--control); }
+.cart-check[aria-checked="true"] { background: var(--ink); border-color: var(--ink); color: var(--surface); }
+.cart-spacer { width: 22px; flex: none; }
+.done-check { width: 24px; height: 24px; flex: none; padding: 0; border-radius: 7px; border: 1.5px solid var(--control); background: transparent;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer; color: var(--on-accent); }
+.done-check svg { width: 13px; height: 13px; }
+.done-check[aria-checked="false"] svg { display: none; }
+.done-check[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.done-check[aria-disabled="true"] { border-style: dashed; opacity: .45; cursor: not-allowed; }
+.done-check:focus-visible, .cart-check:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.eyebrow-button { font-size: 12px; letter-spacing: .3px; text-transform: uppercase; padding: 0; }
+.list-hint { margin: 0; padding: 0 4px; font-size: 12px; color: var(--ink-muted); }

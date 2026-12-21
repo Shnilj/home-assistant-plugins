@@ -569,6 +569,7 @@ class Controller:
                 LOG.warning("%s", err)
                 return
             remaining.remove(target)
+            self.state["cart"].pop(target["uid"], None)
             if raw not in ticked:
                 ticked.append(raw)
             self.state["checked"][target["uid"]] = {
@@ -825,11 +826,41 @@ class Controller:
                 key=lambda p: p["name"].lower(),
             )
 
-    def set_done(self, uid, done):
+    def set_cart(self, uid, in_cart):
+        """First box: in the shopping cart. Kept by the add-on, Home Assistant has no such state."""
         with self._lock:
+            if in_cart:
+                self.state["cart"][uid] = now()
+            else:
+                self.state["cart"].pop(uid, None)
+            self.store.save()
+
+    def set_done(self, uid, done):
+        """Second box: bought. By hand only for what is in the cart; a ticket needs no cart."""
+        with self._lock:
+            if done and uid not in self.state["cart"]:
+                raise ValueError("Leg het eerst in je winkelwagen, dan kan je het afvinken.")
             self.ha.set_status(uid, done)
-            if not done and self.state["checked"].pop(uid, None) is not None:
-                self.store.save()
+            self.state["cart"].pop(uid, None)
+            if not done:
+                self.state["checked"].pop(uid, None)
+            self.store.save()
+
+    def checkout_cart(self):
+        """Tick off everything in the cart at once (paid without a ticket coming in)."""
+        with self._lock:
+            uids = list(self.state["cart"])
+            done = 0
+            for uid in uids:
+                try:
+                    self.ha.set_status(uid, True)
+                    done += 1
+                except HomeAssistantError as err:
+                    self.status["error"] = str(err)
+                    break
+                self.state["cart"].pop(uid, None)
+            self.store.save()
+            return {"done": done}
 
     def add(self, summary):
         summary = " ".join(str(summary or "").split())
@@ -870,6 +901,15 @@ class Controller:
             receipts = self.store.receipts()
             regulars = frequency.regulars(self.store.purchases(receipts), today=self.clock().date())
             open_items = [i for i in items or [] if i["status"] == "needs_action"]
+            if items is not None:
+                open_uids = {i["uid"] for i in open_items}
+                stale = [u for u in self.state["cart"] if u not in open_uids]
+                for u in stale:
+                    self.state["cart"].pop(u, None)
+                if stale:
+                    self.store.save()
+            for item in open_items:
+                item["in_cart"] = item["uid"] in self.state["cart"]
             done_items = [i for i in items or [] if i["status"] == "completed"]
             for reg in regulars:
                 reg["on_list"] = any(list_entry_covers(i["summary"], reg["name"]) for i in open_items)
@@ -887,6 +927,7 @@ class Controller:
                     "done": len(done_items),
                     "total": len(open_items) + len(done_items),
                     "by_ticket": sum(1 for d in done if d["raw"]),
+                    "in_cart": sum(1 for i in open_items if i.get("in_cart")),
                     "due": sum(1 for r in regulars if r["ratio"] >= 1 and not r["on_list"]),
                     "last_receipt": _receipt_summary(last) if last else None,
                 },

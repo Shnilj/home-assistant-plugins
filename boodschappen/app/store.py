@@ -73,6 +73,7 @@ def empty_state():
         "questions": [],
         "checked": {},
         "evaluated": {},
+        "cart": {},
         "processed": [],
         "log": [],
     }
@@ -81,7 +82,7 @@ def empty_state():
 def normalize_state(raw):
     state = empty_state()
     if isinstance(raw, dict):
-        for name in ("products", "aliases", "rejected", "checked", "evaluated"):
+        for name in ("products", "aliases", "rejected", "checked", "evaluated", "cart"):
             if isinstance(raw.get(name), dict):
                 state[name] = raw[name]
         for name in ("questions", "processed", "log"):

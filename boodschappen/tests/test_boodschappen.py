@@ -400,6 +400,11 @@ def test_http_endpoints(tmp_path):
     assert client.post("/api/items", json={"summary": " "}).status_code == 400
     assert client.post("/api/items/u0/done", json={"done": False}).status_code == 200
     assert ha.status_of("melk") == "needs_action"
+    # by hand, bought only once it is in the cart
+    assert client.post("/api/items/u0/done", json={"done": True}).status_code == 400
+    assert client.post("/api/items/u0/cart", json={"in_cart": True}).get_json()["summary"]["in_cart"] == 1
+    assert client.post("/api/items/u0/done", json={"done": True}).status_code == 200
+    assert ha.status_of("melk") == "completed"
     assert client.get("/api/receipts/nope").status_code == 404
     assert client.get("/api/receipts/T2").get_json()["lines"][0]["product"] == "Halfvolle melk"
 
@@ -1013,3 +1018,28 @@ def test_panel_path(monkeypatch):
     assert panel_path() == "/hassio/ingress/1a2b3c4d_boodschappen"
     monkeypatch.setenv("HOSTNAME", "local")
     assert panel_path() == ""
+
+
+# -- cart ------------------------------------------------------------------
+
+def test_cart_flow(tmp_path):
+    tickets = [ticket("T2", "2026-12-19T10:00:00", ["HALFV. MELK 1L"])]
+    claude = FakeClaude({"HALFV. MELK 1L": ("Halfvolle melk", "melk", 0.95)})
+    ctl, lidl, ha = make(tmp_path, [], ["melk", "brood", "kaas"], claude)
+    ctl.set_cart("u0", True)
+    ctl.set_cart("u1", True)
+    v = ctl.view()
+    assert [i["in_cart"] for i in v["open"]] == [True, True, False] and v["summary"]["in_cart"] == 2
+    with pytest.raises(ValueError):
+        ctl.set_done("u2", True)
+    # a ticket ticks off without the cart and takes it out of the cart
+    lidl.tickets = tickets
+    ctl.sync()
+    assert ha.status_of("melk") == "completed" and "u0" not in ctl.state["cart"]
+    assert ctl.checkout_cart() == {"done": 1}
+    assert ha.status_of("brood") == "completed" and ctl.state["cart"] == {}
+    # an item removed elsewhere drops out of the cart
+    ctl.set_cart("u2", True)
+    ha.remove("u2")
+    ctl.view()
+    assert ctl.state["cart"] == {}

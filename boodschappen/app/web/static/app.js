@@ -139,16 +139,29 @@
       '<button class="hs-round is-accent" type="button" data-answer="yes" data-q="' + esc(q.id) + '" aria-label="Ja, onthouden">' + TICK + "</button></div>";
   }
 
+  var CART = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h2l2.4 10.5a1 1 0 0 0 1 .8h8.9a1 1 0 0 0 1-.8L20 8H6.2"/><circle cx="9" cy="19.5" r="1.2"/><circle cx="17" cy="19.5" r="1.2"/></svg>';
+
+  // Two boxes per item: left "in the cart" (kept by the add-on), right
+  // "bought" (Home Assistant's own done). By hand, bought only after cart;
+  // a ticket ticks bought straight away.
   function row(item, done) {
     var sub = done && item.raw ? '<span class="hs-row-sub">' + esc(item.raw) + (item.date ? " · " + esc(day(item.date)) : "") + "</span>" : "";
-    return '<div class="hs-row' + (done ? " is-done" : "") + '">' +
-      '<button class="hs-check" type="button" role="checkbox" aria-checked="' + (done ? "true" : "false") + '" data-uid="' + esc(item.uid) + '" aria-label="' + esc(item.summary) + (done ? " terugzetten" : " afvinken") + '">' + CHECK + "</button>" +
+    var cart = done ? '<span class="cart-spacer" aria-hidden="true"></span>' :
+      '<button class="hs-check cart-check" type="button" role="checkbox" aria-checked="' + (item.in_cart ? "true" : "false") + '" data-cart="' + esc(item.uid) + '" aria-label="' + esc(item.summary) + (item.in_cart ? " uit je winkelwagen halen" : " in je winkelwagen") + '">' + CART + "</button>";
+    var canTick = done || item.in_cart;
+    var tick = '<button class="done-check" type="button" role="checkbox" aria-checked="' + (done ? "true" : "false") + '" data-uid="' + esc(item.uid) + '"' +
+      (canTick ? "" : ' aria-disabled="true"') + ' aria-label="' + esc(item.summary) + (done ? " terugzetten" : canTick ? " afvinken als gekocht" : " afvinken: leg het eerst in je winkelwagen") + '">' + CHECK + "</button>";
+    return '<div class="hs-row' + (done ? " is-done" : "") + (item.in_cart ? " is-in-cart" : "") + '">' + cart +
       '<button class="row-button" type="button" data-item="' + esc(item.uid) + '" data-summary="' + esc(item.summary) + '" aria-label="' + esc(item.summary) + ' aanpassen of verwijderen">' +
-      '<span class="hs-row-main"><span class="hs-row-name">' + esc(item.summary) + "</span>" + sub + "</span></button></div>";
+      '<span class="hs-row-main"><span class="hs-row-name">' + esc(item.summary) + "</span>" + sub + "</span></button>" + tick + "</div>";
   }
 
   function renderList() {
-    var open = state.open.map(function (i) { return row(i, false); }).join("") || '<div class="empty-row">Niets meer te kopen.</div>';
+    var toBuy = state.open.filter(function (i) { return !i.in_cart; });
+    var inCart = state.open.filter(function (i) { return i.in_cart; });
+    var open = toBuy.map(function (i) { return row(i, false); }).join("") ||
+      '<div class="empty-row">' + (inCart.length ? "Alles ligt in je winkelwagen." : "Niets meer te kopen.") + "</div>";
+    var cart = inCart.map(function (i) { return row(i, false); }).join("");
     var done = state.done.map(function (i) { return row(i, true); }).join("");
     return notices(false) + summaryCard() + question() +
       '<form class="add-row" id="add-form">' +
@@ -156,9 +169,13 @@
       '<datalist id="product-names">' + (state.product_names || []).map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join("") + "</datalist>" +
       '<button class="hs-round is-accent" type="submit" aria-label="Toevoegen">' + PLUS + "</button>" +
       '<button class="hs-round" type="button" data-pick-receipt aria-label="Ticket toevoegen (foto of PDF)" title="Ticket toevoegen">' + RECEIPT + "</button></form>" +
-      '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Te kopen</span><span>' + state.open.length + "</span></div>" +
+      '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Te kopen</span><span>' + toBuy.length + "</span></div>" +
       '<div class="hs-group">' + open + "</div></div>" +
-      (done ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Gekocht</span><span>Tik om terug te zetten</span></div><div class="hs-group">' + done + "</div></div>" : "");
+      (cart ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>In je winkelwagen</span>' +
+        '<button class="text-button eyebrow-button" type="button" data-checkout>Alles afvinken (' + inCart.length + ")</button></div>" +
+        '<div class="hs-group">' + cart + "</div></div>" : "") +
+      (done ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Gekocht</span><span>Tik ✓ om terug te zetten</span></div><div class="hs-group">' + done + "</div></div>" : "") +
+      '<p class="list-hint">Links: in je winkelwagen. Rechts: gekocht. Een ticket vinkt rechts vanzelf af.</p>';
   }
 
   // -- products: the overview, combining and fixing -----------------------
@@ -586,7 +603,14 @@
       if (view === "regulars" && productsMode === "all") { loadProducts(); }
       render();
       window.scrollTo(0, 0);
+    } else if (el.hasAttribute("data-cart")) {
+      var inCartNow = el.getAttribute("aria-checked") !== "true";
+      el.setAttribute("aria-checked", String(inCartNow));
+      act(api("POST", "api/items/" + encodeURIComponent(el.getAttribute("data-cart")) + "/cart", { in_cart: inCartNow }));
+    } else if (el.hasAttribute("data-checkout")) {
+      act(api("POST", "api/cart/checkout")).then(function () { toast("Winkelwagen afgevinkt"); });
     } else if (el.hasAttribute("data-uid")) {
+      if (el.getAttribute("aria-disabled") === "true") { toast("Leg het eerst in je winkelwagen (links)."); return; }
       var done = el.getAttribute("aria-checked") !== "true";
       el.setAttribute("aria-checked", String(done));
       act(api("POST", "api/items/" + encodeURIComponent(el.getAttribute("data-uid")) + "/done", { done: done }));

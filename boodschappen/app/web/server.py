@@ -193,6 +193,17 @@ def create_app(controller, upload=None):
         controller.remove_item(uid)
         return jsonify(view())
 
+    @app.post("/api/items/<path:uid>/cart")
+    def api_cart(uid):
+        body = request.get_json(silent=True) or {}
+        controller.set_cart(uid, bool(body.get("in_cart", True)))
+        return jsonify(view())
+
+    @app.post("/api/cart/checkout")
+    def api_checkout():
+        result = controller.checkout_cart()
+        return jsonify(dict(view(), checkout=result))
+
     @app.post("/api/items/<path:uid>/done")
     def api_done(uid):
         body = request.get_json(silent=True) or {}

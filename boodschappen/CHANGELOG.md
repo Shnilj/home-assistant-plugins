@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.0 — 2026-12-21
+
+**Two boxes per item: in the cart, and bought.**
+
+- Left, round: *in je winkelwagen*. Items move to their own section, *In je
+  winkelwagen*. The add-on keeps this; Home Assistant's list has no such state.
+- Right, square: *gekocht* (done in Home Assistant). By hand it can only be
+  ticked for what is in the cart; a ticket still ticks it straight away and
+  takes the item out of the cart.
+- *Alles afvinken* ticks off the whole cart at once, for a shop without a
+  ticket coming in.
+
 ## 0.9.0 — 2026-12-21
 
 **A phone notification for every ticket fetched from Lidl or Albert Heijn.**
