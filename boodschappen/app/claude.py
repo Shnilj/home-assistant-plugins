@@ -12,6 +12,7 @@ import base64
 import json
 import logging
 import re
+import time
 
 import requests
 
@@ -123,12 +124,18 @@ class Claude:
         self.model = model or "claude-haiku-5-5"
         self.http = session or requests.Session()
         self.last_stop = None
+        self.usage = {"calls": 0, "input_tokens": 0, "output_tokens": 0, "since": time.strftime("%Y-%m-%dT%H:%M:%S")}
 
     @property
     def configured(self):
         return bool(self.api_key)
 
-    def _ask(self, content, max_tokens):
+    def _ask(self, content, max_tokens, what="vraag"):
+        started = time.time()
+        if LOG.isEnabledFor(logging.DEBUG):
+            shown = content if isinstance(content, str) else " ".join(
+                c.get("text", "[%s]" % c.get("type")) for c in content)
+            LOG.debug("Naar Claude (%s):\n%s", what, shown)
         try:
             resp = self.http.post(
                 API_URL,
@@ -150,7 +157,16 @@ class Claude:
             raise ClaudeError("Claude antwoordde %s: %s" % (resp.status_code, resp.text[:300]))
         body = resp.json()
         self.last_stop = body.get("stop_reason")
-        return "".join(part.get("text", "") for part in body.get("content") or [] if part.get("type") == "text")
+        usage = body.get("usage") or {}
+        self.usage["calls"] += 1
+        self.usage["input_tokens"] += int(usage.get("input_tokens") or 0)
+        self.usage["output_tokens"] += int(usage.get("output_tokens") or 0)
+        text = "".join(part.get("text", "") for part in body.get("content") or [] if part.get("type") == "text")
+        LOG.info("Claude (%s): %d tokens in, %d uit, %.1f s, stop: %s", what,
+                 int(usage.get("input_tokens") or 0), int(usage.get("output_tokens") or 0),
+                 time.time() - started, self.last_stop)
+        LOG.debug("Antwoord van Claude (%s):\n%s", what, text)
+        return text
 
     def read_receipt(self, data, media_type):
         """A receipt image or PDF -> the store-neutral receipt dict (without id)."""
@@ -167,7 +183,7 @@ class Claude:
             {"type": kind, "source": {"type": "base64", "media_type": media_type, "data": encoded}},
             {"type": "text", "text": READ_PROMPT},
         ]
-        found = _json_object(self._ask(content, 8000))
+        found = _json_object(self._ask(content, 8000, "ticket lezen"))
         lines = []
         for line in found.get("lines") or []:
             if not isinstance(line, dict) or not str(line.get("raw") or "").strip():
@@ -206,7 +222,7 @@ class Claude:
             store=store,
             lines=_bullets(lines),
         )
-        text = self._ask(prompt, 8000)
+        text = self._ask(prompt, 8000, "%d regels benoemen" % len(lines))
         if self.last_stop == "max_tokens" and len(lines) > 1:
             # Too many lines for one answer: ask again in two halves.
             half = len(lines) // 2

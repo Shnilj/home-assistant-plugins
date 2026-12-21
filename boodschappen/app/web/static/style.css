@@ -146,3 +146,11 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 .steps code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--surface-sunken); padding: 1px 4px; border-radius: 5px; overflow-wrap: anywhere; }
 .notice > div { margin-top: 6px; }
 .link-button { display: inline-flex; align-items: center; text-decoration: none; }
+.task-head { display: flex; align-items: center; gap: 10px; }
+.task-head h2 { flex: 1; }
+.task-count { font-size: 14px; font-weight: 600; color: var(--ink-muted); }
+.task-meter { width: 100%; height: 6px; }
+.spinner { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--hairline); border-top-color: var(--ink); animation: spin 0.9s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation: none; border-top-color: var(--ink-muted); } }
+.usage-line { padding: 0 4px; }

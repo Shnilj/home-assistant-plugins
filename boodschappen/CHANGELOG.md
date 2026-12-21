@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.3 — 2026-12-21
+
+**See what the add-on is doing.**
+
+- Under Tickets, a card shows the task in progress (fetching tickets from
+  Lidl, Claude naming lines) with a count and a progress bar; the panel
+  follows along every 3 seconds while it is busy.
+- How many questions went to Claude since the add-on started, and how many
+  tokens they used.
+- The add-on log has a line per Claude call (what for, tokens in and out,
+  time, why it stopped). With `log_level: debug` it also shows exactly what
+  was sent and what came back.
+
 ## 0.6.2 — 2026-12-21
 
 - **Fix: "Claude gaf geen JSON-lijst terug" on a first import.** Up to 80

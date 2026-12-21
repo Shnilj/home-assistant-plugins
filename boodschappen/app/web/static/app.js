@@ -51,9 +51,16 @@
     toastTimer = setTimeout(function () { el.hidden = true; }, 3200);
   }
 
+  var busyTimer = null;
   function load() {
     if (view === "insights") { loadInsights(); }
-    return api("GET", "api/state").then(function (data) { state = data; render(); })
+    return api("GET", "api/state").then(function (data) {
+      state = data;
+      render();
+      // While the add-on is busy, follow along every few seconds.
+      clearTimeout(busyTimer);
+      if (state.status && state.status.syncing) { busyTimer = setTimeout(load, 3000); }
+    })
       .catch(function (err) { toast(err.message); });
   }
   function act(promise) {
@@ -343,10 +350,17 @@
       '<p>Gebruik het IP-adres van Home Assistant als je HA via een andere naam opent.</p></div></div>' : "";
     var search = '<form id="search-form" class="add-row" role="search"><input id="search-input" type="search" autocomplete="off" placeholder="Zoek een product in alle tickets" aria-label="Zoek een product in alle tickets" value="' + esc(searchQuery) + '"></form>' +
       '<div id="search-results">' + searchHtml() + "</div>";
+    var task = s.task ? '<div class="notice task"><div class="task-head"><span class="spinner" aria-hidden="true"></span><h2>' + esc(s.task.name) + "</h2>" +
+      (s.task.total ? '<span class="task-count">' + s.task.done + " / " + s.task.total + "</span>" : "") + "</div>" +
+      (s.task.total ? '<div class="hs-meter task-meter" role="progressbar" aria-valuemin="0" aria-valuemax="' + s.task.total + '" aria-valuenow="' + s.task.done + '"><span class="hs-d2" style="width:' + Math.round(s.task.done / s.task.total * 100) + '%"></span></div>' : "") +
+      (s.task.detail ? "<p>" + esc(s.task.detail) + "</p>" : "") + "</div>" : "";
+    var u = s.claude_usage;
+    var usage = u && u.calls ? '<div class="hs-summary-foot usage-line">Claude sinds de laatste start: <b>' + u.calls + "</b> vragen, <b>" +
+      Math.round((u.input_tokens + u.output_tokens) / 1000) + "k</b> tokens (" + Math.round(u.input_tokens / 1000) + "k in, " + Math.round(u.output_tokens / 1000) + "k uit)</div>" : "";
     var unnamed = s.ai && s.unnamed ? '<div class="notice"><h2>' + s.unnamed + (s.unnamed === 1 ? " regel heeft" : " regels hebben") + ' nog geen nette naam</h2>' +
       "<p>Ze kregen de tekst van het ticket als naam, omdat Claude ze toen niet kon benoemen. Dat wordt elk uur opnieuw geprobeerd, of nu meteen.</p>" +
       '<div><button class="pill-button" type="button" data-rename-unnamed' + (s.syncing ? " disabled" : "") + ">" + (s.syncing ? "Bezig…" : "Opnieuw benoemen") + "</button></div></div>" : "";
-    return notices(true) + status + unnamed + search +
+    return notices(true) + status + task + usage + unnamed + search +
       '<div id="ticket-list"' + (searchQuery ? " hidden" : "") + ">" + share +
       '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Ontvangen</span><span>Totaal</span></div><div class="hs-group">' + list + "</div></div>" +
       (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "") + "</div>";

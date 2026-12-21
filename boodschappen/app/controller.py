@@ -58,6 +58,14 @@ class Controller:
         self._sync_lock = threading.Lock()
         self.status = {"last_sync": None, "error": None, "lidl": "unknown", "syncing": False}
 
+    def _task(self, name, done=0, total=None, detail=None):
+        """What the add-on is busy with right now, for the panel to show."""
+        if name is None:
+            self.status["task"] = None
+            return
+        self.status["task"] = {"name": name, "done": done, "total": total, "detail": detail, "at": now()}
+        LOG.info("%s%s%s", name, " %d/%s" % (done, total) if total else "", " · " + detail if detail else "")
+
     @property
     def state(self):
         return self.store.state
@@ -98,6 +106,7 @@ class Controller:
             return {"new": len(fresh)}
         finally:
             self.status["syncing"] = False
+            self._task(None)
             self._sync_lock.release()
 
     def _digest(self, fresh):
@@ -224,6 +233,8 @@ class Controller:
                 if tid in known or self.store.has_receipt(tid):
                     hit_known = True
                     continue
+                limit = min(total, self.first_import) if first_run and total else (total or None)
+                self._task("Tickets ophalen bij Lidl", len(fresh), limit)
                 raw = self.lidl.ticket(tid)
                 receipt = normalize_lidl(raw)
                 if not receipt["id"]:
@@ -276,7 +287,9 @@ class Controller:
         if not raws or not (self.claude and self.claude.configured):
             return answers
         failed, last_error = 0, None
-        for start in range(0, len(raws), BATCH):
+        groups = (len(raws) + BATCH - 1) // BATCH
+        for n, start in enumerate(range(0, len(raws), BATCH)):
+            self._task("Claude benoemt regels", n, groups, "%d regels per keer" % BATCH)
             try:
                 answers.extend(self.claude.map_lines(raws[start:start + BATCH], names, open_summaries, store_name))
             except ClaudeError as err:
@@ -321,6 +334,7 @@ class Controller:
             return {"renamed": len(answered), "left": len(raws) - len(answered)}
         finally:
             self.status["syncing"] = False
+            self._task(None)
             self._sync_lock.release()
 
     def unnamed_count(self):
@@ -610,6 +624,7 @@ class Controller:
                     entity=self.ha.entity_id if self.ha else None,
                     list_ok=items is not None,
                     products=len(self.state["products"]),
+                    claude_usage=dict(getattr(self.claude, "usage", None) or {}) if self.claude and self.claude.configured else None,
                     unnamed=sum(1 for a in self.state["aliases"].values() if a.get("source") == "raw"),
                     log=self.state["log"][:10],
                 ),

@@ -144,6 +144,14 @@ machine (Samba or the File editor add-on), included in backups:
   `confirmed` and `source`: `ai`, `words`, `raw` or `user`), open questions,
   which list items a ticket ticked off, and a short log.
 
+## Following along
+
+While the add-on fetches tickets or Claude names lines, **Tickets** shows what
+it is doing, with a progress bar, and how many tokens Claude used since the
+last start. The add-on's **Log** tab has a line per Claude call. Set
+`log_level` to `debug` to see the full text sent to Claude and its answer
+there (receipt images are shown as `[image]`).
+
 ## What goes to Claude
 
 Only when `anthropic_api_key` is set:
