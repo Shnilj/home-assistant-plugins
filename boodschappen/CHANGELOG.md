@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 — 2026-12-21
+
+- The monthly chart stacks what discounts saved you (orange) on top of what
+  you paid (blue), with a legend: the whole bar is what it would have cost.
+- Dark theme: the orange data colour is a step darker (`#d9782f`), so it sits
+  in the same lightness band as the blue.
+
 ## 0.5.0 — 2026-12-21
 
 **New tab: Inzichten.**

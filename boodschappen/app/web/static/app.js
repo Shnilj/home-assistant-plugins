@@ -227,18 +227,26 @@
   function eur0(n) { return "€ " + Math.round(Number(n || 0)); }
 
   function monthChart(months) {
-    var max = Math.max.apply(null, months.map(function (m) { return m.spent; }).concat([1]));
+    // Stacked: what you paid (data-2) with what discounts saved you on top (data-1),
+    // so the whole bar is what it would have cost without them.
+    var max = Math.max.apply(null, months.map(function (m) { return m.spent + m.saved; }).concat([1]));
     var picked = pickedMonth || months[months.length - 1].month;
     var sel = months.filter(function (m) { return m.month === picked; })[0] || months[months.length - 1];
+    var anySaved = months.some(function (m) { return m.saved > 0; });
     var bars = months.map(function (m) {
-      var h = m.spent ? Math.max(4, Math.round(m.spent / max * 120)) : 0;
+      var hs = m.spent ? Math.max(4, Math.round(m.spent / max * 120)) : 0;
+      var hv = m.saved > 0 ? Math.max(3, Math.round(m.saved / max * 120)) : 0;
       var on = m.month === sel.month;
-      return '<button type="button" class="bar-col' + (on ? " is-on" : "") + '" data-month="' + m.month + '" aria-label="' + m.label + ": " + euro(m.spent) + ", " + euro(m.saved) + ' bespaard" aria-pressed="' + on + '">' +
-        '<span class="bar-track"><span class="bar" style="height:' + h + 'px"></span></span><span class="bar-label">' + m.label + "</span></button>";
+      return '<button type="button" class="bar-col' + (on ? " is-on" : "") + '" data-month="' + m.month + '" aria-label="' + m.label + ": " + euro(m.spent) + " uitgegeven, " + euro(m.saved) + ' bespaard" aria-pressed="' + on + '">' +
+        '<span class="bar-track"><span class="bar-stack">' +
+        (hv ? '<span class="bar bar-saved" style="height:' + hv + 'px"></span>' : "") +
+        (hs ? '<span class="bar bar-spent" style="height:' + hs + 'px"></span>' : "") +
+        '</span></span><span class="bar-label">' + m.label + "</span></button>";
     }).join("");
+    var legend = anySaved ? '<div class="hs-legend chart-legend"><span><i class="hs-dot hs-d2"></i>Uitgegeven</span><span><i class="hs-dot hs-d1"></i>Bespaard</span></div>' : "";
     return '<div class="hs-group chart-card"><div class="chart-caption"><b>' + esc(sel.label) + "</b> · " + euro(sel.spent) +
       " uitgegeven" + (sel.saved > 0 ? " · " + euro(sel.saved) + " bespaard" : "") + " · " + sel.receipts + (sel.receipts === 1 ? " ticket" : " tickets") + "</div>" +
-      '<div class="bar-chart" role="group" aria-label="Uitgaven per maand">' + bars + "</div></div>";
+      legend + '<div class="bar-chart" role="group" aria-label="Uitgaven en besparingen per maand">' + bars + "</div></div>";
   }
 
   function renderInsights() {
