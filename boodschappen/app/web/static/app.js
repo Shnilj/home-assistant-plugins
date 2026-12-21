@@ -52,6 +52,7 @@
   }
 
   function load() {
+    if (view === "insights") { loadInsights(); }
     return api("GET", "api/state").then(function (data) { state = data; render(); })
       .catch(function (err) { toast(err.message); });
   }
@@ -210,6 +211,88 @@
     paintSearch();
   });
 
+  // -- insights ------------------------------------------------------------
+
+  var insights = null;
+  var pickedMonth = null;
+  var UP = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>';
+  var DOWN = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg>';
+
+  function loadInsights() {
+    api("GET", "api/insights").then(function (data) { insights = data; render(); })
+      .catch(function (err) { toast(err.message); });
+  }
+  function pct(x) { return (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(Math.round(x * 100)) + "%"; }
+  function shortDay(iso) { return day(iso).replace(/^\S+ /, ""); }
+  function eur0(n) { return "€ " + Math.round(Number(n || 0)); }
+
+  function monthChart(months) {
+    var max = Math.max.apply(null, months.map(function (m) { return m.spent; }).concat([1]));
+    var picked = pickedMonth || months[months.length - 1].month;
+    var sel = months.filter(function (m) { return m.month === picked; })[0] || months[months.length - 1];
+    var bars = months.map(function (m) {
+      var h = m.spent ? Math.max(4, Math.round(m.spent / max * 120)) : 0;
+      var on = m.month === sel.month;
+      return '<button type="button" class="bar-col' + (on ? " is-on" : "") + '" data-month="' + m.month + '" aria-label="' + m.label + ": " + euro(m.spent) + ", " + euro(m.saved) + ' bespaard" aria-pressed="' + on + '">' +
+        '<span class="bar-track"><span class="bar" style="height:' + h + 'px"></span></span><span class="bar-label">' + m.label + "</span></button>";
+    }).join("");
+    return '<div class="hs-group chart-card"><div class="chart-caption"><b>' + esc(sel.label) + "</b> · " + euro(sel.spent) +
+      " uitgegeven" + (sel.saved > 0 ? " · " + euro(sel.saved) + " bespaard" : "") + " · " + sel.receipts + (sel.receipts === 1 ? " ticket" : " tickets") + "</div>" +
+      '<div class="bar-chart" role="group" aria-label="Uitgaven per maand">' + bars + "</div></div>";
+  }
+
+  function renderInsights() {
+    var d = insights;
+    if (!d) { return '<div class="notice"><p>Laden…</p></div>'; }
+    if (!d.receipts) {
+      return '<div class="notice"><h2>Nog geen tickets</h2><p>Zodra er tickets zijn, zie je hier wat je uitgeeft, wat je bespaart en welke prijzen veranderen.</p></div>';
+    }
+    var m = d.month;
+    var change = m.change == null || m.previous < 10 ? "" : " · " + pct(m.change);
+    var head = '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">' + esc(m.label) + " tot nu</div>" +
+      '<div class="hs-figure"><span class="hs-figure-n">' + eur0(m.spent) + '</span><span class="hs-figure-label">uitgegeven</span></div></div></div>' +
+      '<div class="hs-summary-foot">' + esc(m.previous_label) + " tot dezelfde dag: <b>" + euro(m.previous) + "</b>" + change +
+      (d.saved_total > 0 ? " · <b>" + euro(d.saved_total) + "</b> bespaard in 6 maanden" : "") + "</div></section>";
+
+    var months = '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Per maand</span><span>Tik op een maand</span></div>' + monthChart(d.months) + "</div>";
+
+    var prices = d.prices.length ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Prijzen die veranderden</span><span>Per ' + "stuk/kg" + "</span></div><div class=\"hs-group\">" +
+      d.prices.map(function (p) {
+        var up = p.change > 0;
+        return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(p.name) + "</span>" +
+          '<span class="hs-row-sub">' + euro(p.first) + " → " + euro(p.last) + (p.unit === "kg" ? "/kg" : "") + " · sinds " + esc(shortDay(p.first_date)) + "</span></span>" +
+          '<span class="trend ' + (up ? "is-up" : "is-down") + '">' + (up ? UP : DOWN) + "</span>" +
+          '<span class="hs-row-value" style="width:48px;text-align:right;color:var(--ink)">' + pct(p.change) + "</span></div>";
+      }).join("") + "</div></div>" : "";
+
+    var L = d.list, listed = "";
+    if (L.share != null) {
+      var on = L.on_list, off = L.off_list;
+      listed = '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Op de lijst of impuls</span><span>' + L.receipts + (L.receipts === 1 ? " ticket" : " tickets") + "</span></div>" +
+        '<div class="hs-summary"><div class="hs-figure"><span class="hs-figure-n">' + Math.round(L.share * 100) + '%</span><span class="hs-figure-label">stond op je lijst</span></div>' +
+        '<div class="hs-stack" aria-hidden="true"><span class="hs-d2" style="flex:' + on + '"></span><span class="hs-d3" style="flex:' + off + '"></span></div>' +
+        '<div class="hs-legend"><span><i class="hs-dot hs-d2"></i>Op de lijst <b>' + on + '</b></span><span><i class="hs-dot hs-d3"></i>Niet op de lijst <b>' + off + "</b></span></div></div>" +
+        (L.impulse.length ? '<div class="hs-group">' + L.impulse.map(function (i) {
+          return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(i.name) + '</span><span class="hs-row-sub">vaak gekocht zonder dat het op de lijst stond</span></span><span class="hs-row-value">' + i.times + "×</span></div>";
+        }).join("") + "</div>" : "") + "</div>";
+    }
+
+    var top = d.top.length ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat het meest kost</span><span>90 dagen</span></div><div class="hs-group">' +
+      d.top.map(function (t) {
+        return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(t.name) + '</span><span class="hs-row-sub">' + t.times + "× gekocht</span></span>" +
+          '<span class="hs-row-value" style="color:var(--ink)">' + euro(t.spent) + "</span></div>";
+      }).join("") + "</div></div>" : "";
+
+    var stores = d.stores.length > 1 ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Per winkel</span><span>90 dagen</span></div><div class="hs-group">' +
+      d.stores.map(function (st) {
+        return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(st.store) + '</span><span class="hs-row-sub">' + st.receipts + " tickets</span></span>" +
+          '<span class="hs-row-value" style="color:var(--ink)">' + euro(st.spent) + "</span></div>";
+      }).join("") + "</div></div>" : "";
+
+    var note = d.receipts < 8 ? '<div class="notice"><p>Gebaseerd op ' + d.receipts + " tickets. Vergelijkingen worden pas echt zinvol na een paar maanden.</p></div>" : "";
+    return head + months + prices + listed + top + stores + note;
+  }
+
   function renderTickets() {
     var s = state.status;
     var status = '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Tickets</div>' +
@@ -261,7 +344,8 @@
     document.getElementById("view-list").innerHTML = renderList();
     document.getElementById("view-regulars").innerHTML = renderRegulars();
     document.getElementById("view-tickets").innerHTML = renderTickets();
-    ["list", "regulars", "tickets"].forEach(function (name) {
+    document.getElementById("view-insights").innerHTML = renderInsights();
+    ["list", "regulars", "tickets", "insights"].forEach(function (name) {
       document.getElementById("view-" + name).hidden = name !== view;
     });
     document.querySelectorAll(".hs-tabbar [data-view]").forEach(function (b) {
@@ -277,6 +361,7 @@
     if (!el) { return; }
     if (el.hasAttribute("data-view")) {
       view = el.getAttribute("data-view");
+      if (view === "insights") { loadInsights(); }
       render();
       window.scrollTo(0, 0);
     } else if (el.hasAttribute("data-uid")) {
@@ -298,6 +383,9 @@
         api("GET", "api/receipts/" + encodeURIComponent(id)).then(function (t) { ticketCache[id] = t; render(); })
           .catch(function (err) { toast(err.message); });
       }
+    } else if (el.hasAttribute("data-month")) {
+      pickedMonth = el.getAttribute("data-month");
+      render();
     } else if (el.hasAttribute("data-line")) {
       openLine(el.getAttribute("data-line"), el.getAttribute("data-pid"));
     } else if (el.hasAttribute("data-rename")) {

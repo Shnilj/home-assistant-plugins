@@ -101,6 +101,10 @@ def create_app(controller, upload=None):
     def api_receipt(receipt_id):
         return jsonify(controller.receipt_detail(receipt_id))
 
+    @app.get("/api/insights")
+    def api_insights():
+        return jsonify(controller.insights())
+
     @app.get("/api/search")
     def api_search():
         return jsonify({"query": request.args.get("q", ""), "results": controller.search(request.args.get("q"))})

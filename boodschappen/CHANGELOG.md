@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0 — 2026-12-21
+
+**New tab: Inzichten.**
+
+- This month so far against the same day last month, and what discounts saved
+  you over six months.
+- Spent per month, the last six months: tap a month for its numbers.
+- Prices that moved: per product, the first and last price you paid and the
+  change in percent, biggest moves first.
+- On the list or impulse: of the receipts checked against the shopping list,
+  how much was on it, and what you buy off-list again and again.
+- What costs the most and, with more than one store, spending per store (90 days).
+
 ## 0.4.0 — 2026-12-21
 
 **Search every receipt.** A search field at the top of Tickets finds a

@@ -26,6 +26,14 @@ Only tickets from the last `checkoff_days` days (default 2) tick anything off.
 On the first run it imports up to 60 older tickets as history, without ticking
 anything.
 
+## Inzichten
+
+What you spent this month against the same day last month, spending and
+savings per month, prices that changed since you first bought something, how
+much of a receipt was on your list (only receipts ticked against the list
+count, so only recent ones), what costs the most and, with several stores,
+spending per store. Comparisons mean more after a few months of receipts.
+
 ## Searching your receipts
 
 The search field at the top of **Tickets** looks through every receipt, by

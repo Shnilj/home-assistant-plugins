@@ -24,7 +24,7 @@ import unicodedata
 from difflib import SequenceMatcher
 from datetime import datetime, timedelta
 
-from . import frequency
+from . import frequency, insights
 from .claude import ClaudeError
 from .homeassistant import HomeAssistantError
 from .lidl import LidlAuthError, LidlError
@@ -262,6 +262,7 @@ class Controller:
     def _check_off(self, receipt, open_items, hints):
         remaining = list(open_items)
         when = (receipt.get("date") or "")[:10]
+        ticked = self.state["evaluated"].setdefault(receipt["id"], [])
         for line in receipt.get("lines") or []:
             raw = line["raw"]
             pid = self._alias_product(raw)
@@ -282,6 +283,8 @@ class Controller:
                 LOG.warning("%s", err)
                 return
             remaining.remove(target)
+            if raw not in ticked:
+                ticked.append(raw)
             self.state["checked"][target["uid"]] = {
                 "summary": target["summary"], "raw": raw, "product": pid,
                 "receipt": receipt["id"], "date": when, "at": now(),
@@ -322,6 +325,9 @@ class Controller:
                 if own == pid:
                     own = self.store.product(tidy_name(raw) + " (ticket)")
                 self._set_alias(raw, own, "user", confirmed=True)
+                ev = self.state["evaluated"].get(question.get("receipt"))
+                if ev and raw in ev:
+                    ev.remove(raw)
                 checked = self.state["checked"].get(question["uid"])
                 if checked and checked.get("raw") == raw and self.ha:
                     try:
@@ -499,6 +505,12 @@ class Controller:
                     log=self.state["log"][:10],
                 ),
             }
+
+    def insights(self):
+        with self._lock:
+            receipts = self.store.receipts()
+            return insights.compute(receipts, self.store.purchases(receipts),
+                                    self.state["evaluated"], today=self.clock().date())
 
     def receipt_detail(self, receipt_id):
         with self._lock:

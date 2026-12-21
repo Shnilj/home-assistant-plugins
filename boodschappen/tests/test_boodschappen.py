@@ -591,3 +591,32 @@ def test_search_finds_products_and_receipt_texts(tmp_path):
     client = create_app(ctl).test_client()
     data = client.get("/api/search?q=pasta").get_json()
     assert data["query"] == "pasta" and len(data["results"]) == 2
+
+
+# -- insights --------------------------------------------------------------
+
+def test_insights(tmp_path):
+    def t(tid, when, names, price):
+        raw = ticket(tid, when, names)
+        for line in raw["itemsLine"]:
+            line["currentUnitPrice"] = price
+            line["originalAmount"] = price
+        raw["totalAmount"] = None
+        return raw
+    tickets = [t("T3", "2026-12-19T10:00:00", ["SKYR", "CHIPS"], "1,79"),
+               t("T2", "2026-11-10T10:00:00", ["SKYR", "CHIPS"], "1,69"),
+               t("T1", "2026-10-02T10:00:00", ["SKYR"], "1,69")]
+    claude = FakeClaude({"SKYR": ("Skyr", "skyr", 0.95), "CHIPS": ("Chips", None, 0.9)})
+    ctl, _, _ = make(tmp_path, tickets, ["skyr"], claude)
+    ctl.sync()
+    d = ctl.insights()
+    assert d["receipts"] == 3
+    assert d["month"]["label"] == "dec" and d["month"]["spent"] == 3.58 and d["month"]["previous"] == 3.38
+    assert [m["label"] for m in d["months"]] == ["jul", "aug", "sep", "okt", "nov", "dec"]
+    assert d["months"][-2]["spent"] == 3.38
+    skyr = next(p for p in d["prices"] if p["name"] == "Skyr")
+    assert skyr["first"] == 1.69 and skyr["last"] == 1.79 and skyr["change"] == 0.059
+    assert d["top"][0]["name"] == "Skyr"
+    # only the recent ticket was checked against the list: skyr on it, chips not
+    assert d["list"] == {"receipts": 1, "on_list": 1, "off_list": 1, "share": 0.5, "impulse": []}
+    assert create_app(ctl).test_client().get("/api/insights").status_code == 200
