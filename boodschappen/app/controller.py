@@ -971,7 +971,7 @@ class Controller:
                 lines.append(dict(line, product=self.store.product_name(alias.get("product")),
                                   product_id=alias.get("product"),
                                   confirmed=bool(alias.get("confirmed")), source=alias.get("source")))
-            return dict(_receipt_summary(receipt), lines=lines)
+            return dict(_receipt_summary(receipt), lines=lines, discounts=receipt.get("discounts") or [])
 
 
 def _near(a, b):
@@ -1014,6 +1014,13 @@ def _flat(text):
     return re.sub(r"[^a-z0-9]+", "", text)
 
 
+def receipt_saved(receipt):
+    """What discounts saved on one receipt: per-line ones plus receipt-wide ones (AH bonus)."""
+    saved = sum(float(l.get("discount") or 0) for l in receipt.get("lines") or [])
+    saved += sum(float(d.get("amount") or 0) for d in receipt.get("discounts") or [])
+    return round(saved, 2)
+
+
 def _receipt_summary(receipt):
     return {
         "id": receipt["id"],
@@ -1022,4 +1029,5 @@ def _receipt_summary(receipt):
         "store_name": receipt.get("store_name"),
         "total": receipt.get("total"),
         "count": len(receipt.get("lines") or []),
+        "saved": receipt_saved(receipt),
     }

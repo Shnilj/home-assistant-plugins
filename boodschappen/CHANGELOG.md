@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.1 — 2026-12-21
+
+**Discounts per ticket.** The ticket list shows what each ticket saved
+("€ 1,19 voordeel"). Open a ticket and every discounted line shows the price
+paid, the price before and the discount; receipt-wide discounts (AH bonus)
+get their own line, and the total advantage closes the ticket.
+
 ## 0.10.0 — 2026-12-21
 
 **Two boxes per item: in the cart, and bought.**

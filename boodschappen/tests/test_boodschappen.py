@@ -1043,3 +1043,15 @@ def test_cart_flow(tmp_path):
     ha.remove("u2")
     ctl.view()
     assert ctl.state["cart"] == {}
+
+
+def test_saved_per_receipt(tmp_path):
+    from app.controller import receipt_saved
+    assert receipt_saved({"lines": [{"discount": 0.81}, {"discount": 0}], "discounts": [{"amount": 0.6}]}) == 1.41
+    tickets = [ticket("T1", "2026-12-19T10:00:00", ["SKYR"])]
+    tickets[0]["itemsLine"][0]["discounts"] = [{"amount": "-0,30"}]
+    ctl, _, _ = make(tmp_path, tickets, [])
+    ctl.sync()
+    assert ctl.view()["receipts"][0]["saved"] == 0.3
+    d = ctl.receipt_detail("T1")
+    assert d["saved"] == 0.3 and d["discounts"] == [] and d["lines"][0]["discount"] == 0.3

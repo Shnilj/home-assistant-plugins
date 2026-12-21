@@ -535,15 +535,25 @@
         var t = ticketCache[r.id];
         detail = t ? '<div class="ticket-lines">' + t.lines.map(function (l) {
           var unsure = l.product && !l.confirmed && l.source !== "raw" ? '<span class="tag-unsure">gok</span>' : "";
+          var value = l.discount > 0
+            ? '<span class="price-pair"><span class="hs-row-value">' + euro(l.amount - l.discount) + '</span><span class="was">' + euro(l.amount) + '</span><span class="saving">−' + euro(l.discount) + "</span></span>"
+            : '<span class="hs-row-value">' + euro(l.amount) + "</span>";
           return '<div class="hs-row"><button class="row-button" type="button" data-line="' + esc(l.raw) + '" data-pid="' + esc(l.product_id || "") + '" aria-label="' + esc(l.raw) + ' aanpassen">' +
             '<span class="hs-row-main"><span class="hs-row-name">' + (l.product ? esc(l.product) : '<span style="color:var(--ink-muted)">Geen boodschap</span>') + unsure + "</span>" +
-            '<span class="hs-row-sub">' + esc(l.raw) + "</span></span><span class=\"hs-row-value\">" + euro(l.amount - (l.discount || 0)) + "</span></button></div>";
-        }).join("") + "</div>" : '<div class="empty-row">Laden…</div>';
+            '<span class="hs-row-sub">' + esc(l.raw) + "</span></span>" + value + "</button></div>";
+        }).join("") +
+        (t.discounts || []).map(function (d) {
+          return '<div class="hs-row discount-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(d.name) + '</span><span class="hs-row-sub">Korting op het hele ticket</span></span>' +
+            '<span class="saving">−' + euro(d.amount) + "</span></div>";
+        }).join("") +
+        (t.saved > 0 ? '<div class="hs-row saved-row"><span class="hs-row-main"><span class="hs-row-name">Voordeel op dit ticket</span></span><span class="saving is-total">−' + euro(t.saved) + "</span></div>" : "") +
+        "</div>" : '<div class="empty-row">Laden…</div>';
       }
       return '<div class="hs-row"><button class="row-button" type="button" data-ticket="' + esc(r.id) + '" aria-expanded="' + expanded + '">' +
         '<span class="hs-row-main"><span class="hs-row-name">' + esc(day(r.date)) + "</span>" +
         '<span class="hs-row-sub">' + esc(r.store_name || r.store) + " · " + r.count + " artikels</span></span>" +
-        '<span class="hs-row-value">' + euro(r.total) + "</span>" + CHEVRON + "</button></div>" + detail;
+        (r.saved > 0 ? '<span class="price-pair"><span class="hs-row-value">' + euro(r.total) + '</span><span class="saving" title="Voordeel op dit ticket">−' + euro(r.saved) + "</span></span>"
+          : '<span class="hs-row-value">' + euro(r.total) + "</span>") + CHEVRON + "</button></div>" + detail;
     }).join("") || '<div class="empty-row">Nog geen tickets.</div>';
     var log = (s.log || []).map(function (e) {
       return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name" style="font-size:14px;font-weight:500">' + esc(e.text) + '</span><span class="hs-row-sub">' + esc(day(e.at)) + " " + esc(String(e.at).slice(11, 16)) + "</span></span></div>";
