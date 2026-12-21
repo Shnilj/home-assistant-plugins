@@ -60,6 +60,32 @@ to rename it, merge it with another, confirm Claude's guess (*Klopt*), mark it
 *geen boodschap*, or move one of its receipt texts elsewhere. *Selecteren*
 merges several at once.
 
+## Promo's
+
+Once a day, from 9 in the morning, the add-on looks for promotions on products
+you bought on at least two different days in the last 60 (`promo_days`). They are under **Producten → Promo's**, and
+one notification sums up what is new. A deal you were told about is not
+announced again while it runs.
+
+| Source | Needs | Notes |
+| --- | --- | --- |
+| AH bonus | Albert Heijn connected | The national bonus, plus your personal bonus when AH gives it. |
+| Lidl Plus coupons | Lidl Plus connected | Coupons still have to be activated in the Lidl Plus app; the add-on never does that. |
+| Lidl folder | `lidl_folder` on, and a Claude key | **Experimental.** Lidl publishes the folder as pictures, so Claude reads every page, once per folder. That takes many more tokens than everything else here. |
+
+None of these are public APIs, so any of them can stop working. A source that
+fails says so on the page and leaves the others alone; its last answer is kept
+in `promos/raw/`.
+
+There is no comparison with what you paid: one product can cover articles of
+very different prices, so the promo price is shown as is.
+
+Tap a promotion to put the product on your list, to say it does not belong to
+that product (remembered for that deal), or to get no promotions for it at all.
+
+If the folder is not found, put the address of the page on lidl.be that lists
+the folders in `lidl_folder_url`.
+
 ## Fixing a wrong guess
 
 Open a ticket under **Tickets** and tap the line. Pick the right product
@@ -113,6 +139,10 @@ the last digits of your cards and your meal-voucher balance.
 | `claude_model` | `claude-haiku-5-5` | The model that names receipt lines. A small model is plenty. |
 | `poll_minutes` | `60` | How often to look for new tickets. |
 | `checkoff_days` | `2` | How old a ticket may be and still tick things off. |
+| `promos` | `true` | Look for promotions once a day. |
+| `promo_days` | `60` | How far back to look for products you buy. |
+| `lidl_folder` | `false` | Let Claude read the weekly Lidl folder (experimental, uses many tokens). |
+| `lidl_folder_url` | — | The page that lists the folders, when it is not found by itself. |
 | `upload_key` | — | Key for the share port. Empty: the add-on makes one and shows it under Tickets. |
 | `keep_images` | `false` | Also store shared images and PDFs in `receipts/images/`. |
 
@@ -160,6 +190,8 @@ machine (Samba or the File editor add-on), included in backups:
 - `purchases.jsonl`: one line per bought article (date, store, receipt text,
   product, quantity, price). Rebuilt whenever a receipt or a name changes.
   **This is the file to give an AI as context**: small, flat, one fact per line.
+- `promos/promos.json`: current promotions, what they match, and what you were
+  told about.
 - `boodschappen.json`: products, what each receipt text means (`aliases`, with
   `confirmed` and `source`: `ai`, `words`, `raw` or `user`), open questions,
   which list items a ticket ticked off, and a short log.
@@ -174,6 +206,9 @@ opens the panel. A round with more than three tickets sends one summary.
 Every fetched ticket also fires the event `boodschappen_receipt` with
 `id`, `store`, `store_name`, `date`, `total`, `articles`, `ticked` and
 `source`, for your own automations.
+
+New promotions send one notification a day at most, and fire the event
+`boodschappen_promos` with `count` and `offers`.
 
 ## Following along
 
@@ -190,6 +225,10 @@ Only when `anthropic_api_key` is set:
 - A shared receipt, as the image or PDF you shared, to read it.
 - Receipt lines it has never seen, with the product names it already knows
   and the open items on the shopping list, to name them.
+- Promotions it has not judged yet, with the names and receipt texts of the
+  products you bought at least twice lately, to match them. No prices paid,
+  no dates.
+- With `lidl_folder` on: the pages of the weekly Lidl folder.
 
 ## Not yet
 

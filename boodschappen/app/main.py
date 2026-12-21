@@ -13,6 +13,7 @@ from .claude import Claude
 from .controller import Controller
 from .homeassistant import HomeAssistant
 from .lidl import LidlClient
+from .promos import LidlFolder
 from .store import Store
 from .web import server
 
@@ -34,6 +35,10 @@ DEFAULTS = {
     "claude_model": "claude-haiku-5-5",
     "poll_minutes": 60,
     "checkoff_days": 2,
+    "promos": True,
+    "promo_days": 60,
+    "lidl_folder": False,
+    "lidl_folder_url": "",
     "upload_key": "",
     "keep_images": False,
     "data_folder": "/config",
@@ -106,7 +111,10 @@ def build(options):
     return Controller(store, lidl=lidl, ha=ha, claude=claude, ah=ah,
                       checkoff_days=int(options["checkoff_days"]),
                       notify_service=str(options["notify_service"] or ""),
-                      panel_path=panel_path())
+                      panel_path=panel_path(),
+                      promos=bool(options["promos"]), promo_days=int(options["promo_days"]),
+                      folder=LidlFolder(options["lidl_country"], options["lidl_folder_url"])
+                      if options["promos"] and options["lidl_folder"] else None)
 
 
 def main():

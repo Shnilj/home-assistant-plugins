@@ -42,6 +42,24 @@ configuration:
   checkoff_days:
     name: Tick off for (days)
     description: How old a ticket may be and still tick items off the list.
+  promos:
+    name: Find promotions
+    description: >-
+      Once a day, look for Albert Heijn bonus offers and Lidl Plus coupons on
+      products you bought at least twice lately, and send one notification.
+  promo_days:
+    name: Purchases to look at (days)
+    description: How far back "lately" goes for promotions.
+  lidl_folder:
+    name: Read the Lidl folder
+    description: >-
+      Experimental. Claude reads every page of the weekly folder once, which
+      uses far more tokens than the rest of the add-on.
+  lidl_folder_url:
+    name: Lidl folder page
+    description: >-
+      Only when the folder is not found by itself: the address of the page on
+      lidl.be that lists the folders.
   upload_key:
     name: Upload key
     description: >-

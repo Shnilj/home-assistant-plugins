@@ -128,6 +128,31 @@ def create_app(controller, upload=None):
         body = request.get_json(silent=True) or {}
         return jsonify(dict(controller.ah_login_finish(body.get("pasted")), **view()))
 
+    @app.get("/api/promos")
+    def api_promos():
+        return jsonify(controller.promos_view())
+
+    @app.post("/api/promos/search")
+    def api_promos_search():
+        if not controller.promos_on:
+            raise ValueError("Promo's zoeken staat uit in de opties.")
+        if controller.status.get("syncing"):
+            raise ValueError("De add-on is nog bezig. Probeer het zo meteen opnieuw.")
+        threading.Thread(target=_quiet, args=(controller.find_promos,), name="promos", daemon=True).start()
+        return jsonify({"started": True})
+
+    @app.post("/api/promos/mute")
+    def api_promos_mute():
+        body = request.get_json(silent=True) or {}
+        controller.mute_promos(body.get("product_id"), bool(body.get("muted", True)))
+        return jsonify(controller.promos_view())
+
+    @app.post("/api/promos/unmatch")
+    def api_promos_unmatch():
+        body = request.get_json(silent=True) or {}
+        controller.unmatch_promo(body.get("offer_id"), body.get("product_id"))
+        return jsonify(controller.promos_view())
+
     @app.get("/api/insights")
     def api_insights():
         return jsonify(controller.insights())
@@ -284,6 +309,13 @@ def create_share_app(controller, token, keep_images=False):
     return app
 
 
+def _quiet(job):
+    try:
+        job()
+    except Exception:  # noqa: BLE001 — a background job reports in the log
+        LOG.exception("Achtergrondtaak mislukt")
+
+
 def start_poller(controller, minutes):
     """Sync once at start, then every ``minutes``. Daemon thread."""
     stop = threading.Event()
@@ -296,6 +328,8 @@ def start_poller(controller, minutes):
                 # or failed) are retried on every round until Claude names them.
                 if controller.claude and controller.claude.configured and controller.unnamed_count():
                     controller.rename_unnamed()
+                if controller.promos_due():
+                    controller.find_promos()
             except Exception:  # noqa: BLE001 — one bad sync must not end the loop
                 LOG.exception("Synchroniseren mislukt")
             stop.wait(max(5, minutes) * 60)

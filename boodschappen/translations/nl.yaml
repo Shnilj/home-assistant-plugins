@@ -43,6 +43,24 @@ configuration:
   checkoff_days:
     name: Afvinken tot (dagen)
     description: Hoe oud een ticket mag zijn om nog dingen van de lijst af te vinken.
+  promos:
+    name: Promo's zoeken
+    description: >-
+      Zoekt één keer per dag naar AH-bonus en Lidl Plus-coupons voor producten
+      die je de laatste tijd minstens twee keer kocht, en stuurt één melding.
+  promo_days:
+    name: Aankopen van de laatste (dagen)
+    description: Hoe ver "de laatste tijd" teruggaat voor promo's.
+  lidl_folder:
+    name: Lidl-folder lezen
+    description: >-
+      Experimenteel. Claude leest elke pagina van de weekfolder één keer. Dat
+      verbruikt veel meer tokens dan de rest van de add-on.
+  lidl_folder_url:
+    name: Pagina met de Lidl-folders
+    description: >-
+      Enkel als de folder niet vanzelf gevonden wordt: het adres van de pagina
+      op lidl.be waar de folders staan.
   upload_key:
     name: Uploadsleutel
     description: >-

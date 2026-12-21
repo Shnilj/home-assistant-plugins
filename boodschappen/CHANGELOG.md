@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.0 — 2026-12-22
+
+**Promotions for what you actually buy.**
+
+- Once a day the add-on fetches the Albert Heijn bonus and your Lidl Plus
+  coupons, and matches them with products you bought at least twice in the last
+  60 days. *Producten → Promo's* lists them, with **+** to put one on the list.
+- One notification sums up what is new; a running deal is not repeated. Also as
+  the event `boodschappen_promos`.
+- Tap a promotion to say it does not belong to that product, or to stop
+  promotions for a product.
+- Promo prices are shown but never compared with what you paid.
+- Experimental, off by default: `lidl_folder` lets Claude read the weekly Lidl
+  folder, page by page.
+- New options: `promos`, `promo_days`, `lidl_folder`, `lidl_folder_url`.
+
 ## 0.10.1 — 2026-12-21
 
 **Discounts per ticket.** The ticket list shows what each ticket saved

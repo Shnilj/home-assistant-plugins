@@ -33,6 +33,10 @@ AUTHORIZE_URL = "https://accounts.lidl.com/connect/authorize"
 REDIRECT_URI = "com.lidlplus.app://callback"
 TICKETS_URL = "https://tickets.lidlplus.com/api/{version}/{country}/tickets"
 CLIENT_ID = "LidlPlusNativeClient"
+COUPON_URLS = (  # the double slash is how the lidl-plus project calls it
+    "https://coupons.lidlplus.com/app/api//v1/promotionslist",
+    "https://coupons.lidlplus.com/api/v2/{country}",
+)
 TIMEOUT = 20
 
 
@@ -218,3 +222,29 @@ class LidlClient:
             if resp.status_code not in (400, 404, 405, 410):
                 break
         raise LidlError("Lidl antwoordde %s op ticket %s." % (last, ticket_id))
+
+    # -- coupons -----------------------------------------------------------
+
+    def coupons(self):
+        """The raw answer of the first endpoint that has coupons. Only reads: activating stays with you.
+
+        Both endpoints describe the same coupons in different words, so only
+        one of them is used.
+        """
+        empty, last = None, None
+        for template in COUPON_URLS:
+            url = template.format(country=self.country)
+            try:
+                resp = self.http.get(url, headers=dict(self._headers(), Country=self.country), timeout=TIMEOUT)
+            except requests.RequestException as err:
+                raise LidlError("Lidl is niet bereikbaar: %s" % err) from err
+            if resp.status_code < 300:
+                body = resp.json()
+                if any(s.get("promotions") or s.get("coupons") for s in body.get("sections") or []):
+                    return body
+                empty = body
+            else:
+                last = resp.status_code
+        if empty is None:
+            raise LidlError("Lidl antwoordde %s op de coupons." % last)
+        return empty

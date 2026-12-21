@@ -193,3 +193,49 @@ class AHClient:
         if not found:
             raise AHError("Albert Heijn gaf kassabon %s niet terug." % receipt_id)
         return found
+
+    # -- bonus -------------------------------------------------------------
+
+    def _get_json(self, path, params=None):
+        url = self.conf["api"] + "/mobile-services/" + path.lstrip("/").replace("mobile-services/", "", 1)
+        try:
+            resp = self.http.get(url, headers=self._headers(), params=params, timeout=TIMEOUT)
+            if resp.status_code == 401:
+                self._access = ""
+                resp = self.http.get(url, headers=self._headers(), params=params, timeout=TIMEOUT)
+        except requests.RequestException as err:
+            raise AHError("Albert Heijn is niet bereikbaar: %s" % err) from err
+        if resp.status_code >= 300:
+            raise AHError("Albert Heijn antwoordde %s op de bonus." % resp.status_code)
+        return resp.json()
+
+    def bonus(self):
+        """[(section, personal, start, end)] for every visible bonus week.
+
+        The personal bonus is extra: some accounts have none, so its failure
+        is logged and the national bonus still counts.
+        """
+        out, failed = [], None
+        for period in self._get_json("bonuspage/v3/metadata").get("periods") or []:
+            start, end = period.get("bonusStartDate") or "", period.get("bonusEndDate") or ""
+            urls = []
+            for tab in period.get("tabs") or []:
+                for meta in tab.get("urlMetadataList") or []:
+                    if meta.get("bonusType") == "NATIONAL" and meta.get("url") and meta["url"] not in urls:
+                        urls.append(meta["url"])
+            for url in urls:
+                try:
+                    out.append((self._get_json(url), False, start, end))
+                except AHAuthError:
+                    raise
+                except AHError as err:  # one category less, not the whole bonus
+                    failed = err
+                    LOG.warning("Bonuscategorie overgeslagen: %s", err)
+            if start:
+                try:
+                    out.append((self._get_json("bonuspage/v1/personal", {"bonusStartDate": start}), True, start, end))
+                except AHError as err:
+                    LOG.info("Geen persoonlijke bonus: %s", err)
+        if failed and not any(not personal for _, personal, _, _ in out):
+            raise failed
+        return out

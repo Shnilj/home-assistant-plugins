@@ -27,6 +27,7 @@ from difflib import SequenceMatcher
 from datetime import datetime, timedelta
 
 from . import frequency, insights
+from . import promos as promo_sources
 from .claude import ClaudeError
 from .homeassistant import HomeAssistantError
 from .ah import AHAuthError, AHError
@@ -34,12 +35,17 @@ from .lidl import LidlAuthError, LidlError
 from .matching import _same as _same_word
 from .matching import best, key, list_entry_covers, tidy_name, words
 from .receipts import normalize_ah, normalize_lidl
-from .store import now, read_json, slugify
+from .promos import PromoError
+from .store import now, read_json, slugify, write_json
 
 LOG = logging.getLogger("boodschappen.controller")
 
 BATCH = 30
 LOGIN_TTL = 30 * 60
+PROMO_BATCH = 60      # promotions per question to Claude
+FOLDER_BATCH = 4      # folder pages per question
+PROMO_HOURS = (9, 21)  # the daily search (and its notification) stays within these
+RENOTIFY_DAYS = 10
 
 
 class NotFound(KeyError):
@@ -48,7 +54,7 @@ class NotFound(KeyError):
 
 class Controller:
     def __init__(self, store, lidl=None, ha=None, claude=None, checkoff_days=2, ah=None, notify_service="",
-                 panel_path="",
+                 panel_path="", promos=True, promo_days=60, folder=None,
                  first_import=60, clock=datetime.now):
         self.store = store
         self.lidl = lidl
@@ -62,6 +68,11 @@ class Controller:
         self.clock = clock
         self._lock = threading.RLock()
         self._sync_lock = threading.Lock()
+        self.promos_on = bool(promos)
+        self.promo_days = promo_days
+        self.folder = folder
+        self.promos_path = os.path.join(store.folder, "promos", "promos.json")
+        self.promos = dict(_empty_promos(), **(read_json(self.promos_path) or {}))
         self.status = {"last_sync": None, "error": None, "lidl": "unknown", "syncing": False,
                        "ah": "unknown", "ah_error": None}
 
@@ -666,6 +677,7 @@ class Controller:
                     if question.get("product") == pid:
                         question["product"] = other
                 del products[pid]
+                self._promos_merged(pid, other)
                 self.store.log("%s samengevoegd met %s" % (name, products[other]["name"]))
                 pid = other
             else:
@@ -784,6 +796,7 @@ class Controller:
             for pid in ids:
                 if pid != target:
                     products.pop(pid, None)
+                    self._promos_merged(pid, target)
             self.store.log("%d producten samengevoegd tot %s" % (len(ids), name))
             self.store.rebuild_purchases()
             self.store.save()
@@ -930,6 +943,7 @@ class Controller:
                     "in_cart": sum(1 for i in open_items if i.get("in_cart")),
                     "due": sum(1 for r in regulars if r["ratio"] >= 1 and not r["on_list"]),
                     "last_receipt": _receipt_summary(last) if last else None,
+                    "promos": len(self._matched_promos()) if self.promos_on else 0,
                 },
                 "question": dict(questions[0], product_name=self.store.product_name(questions[0]["product"]))
                 if questions else None,
@@ -954,6 +968,278 @@ class Controller:
                 ),
             }
 
+    # -- promotions --------------------------------------------------------
+
+    def _save_promos(self):
+        write_json(self.promos_path, self.promos)
+
+    def _keep_raw(self, name, data):
+        """The last answer of a promo source, as it came: to see why a field is missing."""
+        try:
+            write_json(os.path.join(self.store.folder, "promos", "raw", name + ".json"), data)
+        except (OSError, TypeError, ValueError) as err:
+            LOG.debug("Ruwe promo's niet bewaard: %s", err)
+
+    def promos_due(self):
+        """Once a day, by day: a notification at night helps nobody."""
+        at = self.clock()
+        return (self.promos_on and PROMO_HOURS[0] <= at.hour < PROMO_HOURS[1]
+                and self.promos.get("checked", "")[:10] != at.date().isoformat())
+
+    def find_promos(self):
+        """Fetch promotions, match them with recent purchases, notify about new ones.
+
+        Holds ``_sync_lock``: the store clients rotate their tokens, so a sync
+        and a promo search must never use them at the same time.
+        """
+        if not self.promos_on:
+            raise ValueError("Promo's zoeken staat uit in de opties.")
+        if not self._sync_lock.acquire(blocking=False):
+            return {"busy": True}
+        try:
+            self.status["syncing"] = True
+            today = self.clock().date()
+            sources, offers = {}, []
+            for name, wanted, fetch in (
+                ("ah", bool(self.ah and self.ah.configured), self._ah_promos),
+                ("coupons", bool(self.lidl and self.lidl.configured), self._lidl_coupons),
+                ("folder", bool(self.folder and self.claude and self.claude.configured), self._lidl_folder),
+            ):
+                if not wanted:
+                    continue
+                try:
+                    found = promo_sources.current(fetch(today), today)
+                    sources[name] = {"ok": True, "count": len(found), "error": None}
+                    offers += found
+                except (AHError, LidlError, PromoError, ClaudeError) as err:
+                    LOG.warning("Promo's (%s): %s", name, err)
+                    sources[name] = {"ok": False, "count": 0, "error": str(err)}
+                except Exception as err:  # noqa: BLE001 — an unofficial source may answer anything
+                    LOG.exception("Promo's (%s) onleesbaar", name)
+                    sources[name] = {"ok": False, "count": 0, "error": "Onverwacht antwoord: %s" % err}
+            with self._lock:
+                # A source that failed today keeps what it gave before, until that runs out.
+                failed = {n for n, s in sources.items() if not s["ok"]}
+                kept = [o for o in self.promos["offers"] if _promo_source(o) in failed]
+                offers = promo_sources.current(offers + kept, today)
+                for name in failed:
+                    sources[name]["count"] = sum(1 for o in offers if _promo_source(o) == name)
+                self.promos["offers"] = offers
+                self.promos["sources"] = sources
+                ids = {o["id"] for o in offers}
+                for table in ("matches", "asked"):
+                    self.promos[table] = {k: v for k, v in self.promos[table].items() if k in ids}
+                products = promo_sources.recent_products(self.store.purchases(), today, self.promo_days)
+            self._match_promos(offers, products)
+            with self._lock:
+                if any(s["ok"] for s in sources.values()) or not sources:
+                    self.promos["checked"] = self.clock().isoformat(timespec="seconds")
+                self._save_promos()
+            fresh = self._announce_promos(today)
+            return {"offers": len(offers), "matches": len(self._matched_promos()), "new": fresh}
+        finally:
+            self.status["syncing"] = False
+            self._task(None)
+            self._sync_lock.release()
+
+    def _ah_promos(self, today):
+        self._task("Bonus ophalen bij Albert Heijn")
+        sections = self.ah.bonus()
+        self._keep_raw("ah_bonus", [s[0] for s in sections])
+        return [o for s, personal, start, end in sections
+                for o in promo_sources.ah_offers(s, personal, start, end)]
+
+    def _lidl_coupons(self, today):
+        self._task("Coupons ophalen bij Lidl Plus")
+        raw = self.lidl.coupons()
+        self._keep_raw("lidl_coupons", raw)
+        return promo_sources.lidl_coupon_offers(raw)
+
+    def _lidl_folder(self, today):
+        """Each folder is read by Claude once; what was read is kept, also after an error halfway."""
+        self._task("Lidl-folder zoeken")
+        flyers = self.folder.current_flyers(today)
+        self._keep_raw("lidl_folder", self.folder.last_raw)
+        read = self.promos["folders"]
+        out = []
+        for flyer in flyers:
+            entry = read.setdefault(flyer["slug"], {"pages": 0, "offers": []})
+            total = len(flyer["pages"])
+            while entry["pages"] < total:
+                self._task("Lidl-folder lezen", entry["pages"], total, "%d pagina's per keer" % FOLDER_BATCH)
+                batch = flyer["pages"][entry["pages"]:entry["pages"] + FOLDER_BATCH]
+                images = [i for i in (self.folder.image(u) for u in batch) if i]
+                for item in self.claude.read_folder_pages(images) if images else []:
+                    entry["offers"].append(promo_sources.make_offer(
+                        "Lidl", "folder", item["title"], item["deal"], item["price"],
+                        " · ".join(p for p in (item["size"], item["note"]) if p), flyer["start"], flyer["end"]))
+                entry["pages"] += len(batch)
+                with self._lock:
+                    self._save_promos()
+            out += entry["offers"]
+        self.promos["folders"] = {f["slug"]: read[f["slug"]] for f in flyers}
+        return out
+
+    def _match_promos(self, offers, products):
+        """Ask only what was not asked before: new offers, and new products for known offers.
+
+        ``asked_products`` is a growing list of product ids; ``asked[offer]`` is
+        how much of that list the offer has been held against. A product that is
+        no longer bought leaves a gap, and joins at the end when it returns.
+        """
+        with self._lock:
+            by_id = {p["id"]: p for p in products}
+            order = [pid if pid in by_id else None for pid in self.promos["asked_products"]]
+            order += [p["id"] for p in products if p["id"] not in order]
+            self.promos["asked_products"] = order
+            size = len(order)
+            groups = {}
+            for offer in offers:
+                groups.setdefault(self.promos["asked"].get(offer["id"], 0), []).append(offer)
+        jobs = []
+        for start, group in sorted(groups.items()):
+            wanted = [by_id[pid] for pid in order[start:] if pid in by_id]
+            if not wanted:
+                continue
+            jobs += [(group[i:i + PROMO_BATCH], wanted) for i in range(0, len(group), PROMO_BATCH)]
+        for n, (batch, wanted) in enumerate(jobs):
+            self._task("Promo's vergelijken met je aankopen", n, len(jobs))
+            if self.claude and self.claude.configured:
+                try:
+                    pairs = self.claude.match_promos(batch, wanted)
+                except ClaudeError as err:
+                    LOG.warning("Promo's koppelen: %s", err)
+                    with self._lock:
+                        self.store.log("Claude kon promo's niet koppelen: %s" % err)
+                    continue  # not marked as asked: the next round tries again
+            else:
+                pairs = [(o["id"], p["id"]) for o in batch for p in wanted if list_entry_covers(p["name"], o["title"])]
+            with self._lock:
+                keys = {o["id"]: o["key"] for o in batch}
+                for offer_id, pid in pairs:
+                    if pid in self.promos["rejected"].get(keys[offer_id], []):
+                        continue
+                    found = self.promos["matches"].setdefault(offer_id, [])
+                    if pid not in found:
+                        found.append(pid)
+                for offer in batch:
+                    self.promos["asked"][offer["id"]] = size
+
+    def _matched_promos(self):
+        """Offers for products we still know and have not muted. Newest stores' order kept."""
+        today = self.clock().date()
+        with self._lock:
+            out = []
+            for offer in promo_sources.current(self.promos["offers"], today):
+                pids = [p for p in self.promos["matches"].get(offer["id"], [])
+                        if p in self.state["products"] and p not in self.promos["muted"]]
+                if pids:
+                    out.append(dict(offer, products=[{"id": p, "name": self.store.product_name(p)} for p in pids]))
+            return out
+
+    def _announce_promos(self, today):
+        """One notification for everything new. Returns how many offers were new."""
+        matched = self._matched_promos()
+        with self._lock:
+            told = self.promos["notified"]
+            limit = (today - timedelta(days=RENOTIFY_DAYS)).isoformat()
+            fresh = [o for o in matched if told.get(o["key"], "") < limit]
+            for offer in matched:  # still running: keep it remembered for as long as it runs
+                if offer["key"] in told and offer not in fresh:
+                    told[offer["key"]] = today.isoformat()
+        sent = True
+        if fresh and self.ha:
+            lines = {}
+            for offer in fresh:
+                names = lines.setdefault(offer["store"], [])
+                for product in offer["products"]:
+                    about = [offer["deal"]] if offer["deal"] else []
+                    if offer["start"] > today.isoformat():
+                        about.append("vanaf %s/%s" % (int(offer["start"][8:10]), int(offer["start"][5:7])))
+                    text = "%s%s" % (product["name"], " (%s)" % ", ".join(about) if about else "")
+                    if text not in names:
+                        names.append(text)
+            message = "\n".join("%s: %s%s" % (store, ", ".join(names[:6]), " en %d meer" % (len(names) - 6)
+                                               if len(names) > 6 else "") for store, names in lines.items())
+            title = "1 promo voor jou" if len(fresh) == 1 else "%d promo's voor jou" % len(fresh)
+            try:
+                self.ha.fire_event("boodschappen_promos", {"count": len(fresh), "offers": fresh[:40]})
+            except HomeAssistantError as err:
+                LOG.warning("Event niet verstuurd: %s", err)
+            if self.notify_service:
+                extra = {"tag": "boodschappen-promos", "group": "boodschappen"}
+                if self.panel_path:
+                    extra["clickAction"] = self.panel_path
+                try:
+                    self.ha.notify(self.notify_service, title, message, extra)
+                except HomeAssistantError as err:
+                    sent = False
+                    LOG.warning("Melding niet verstuurd: %s", err)
+        with self._lock:
+            if sent:
+                for offer in fresh:
+                    told[offer["key"]] = today.isoformat()
+            if fresh:
+                self.store.log("%d nieuwe promo's voor jou gevonden" % len(fresh))
+                self.store.save()
+            old = (today - timedelta(days=60)).isoformat()
+            self.promos["notified"] = {k: v for k, v in told.items() if v >= old}
+            self._save_promos()
+        return len(fresh)
+
+    def promos_view(self):
+        items = self._items_or_none() or []
+        open_items = [i["summary"] for i in items if i["status"] == "needs_action"]
+        matched = self._matched_promos()
+        for offer in matched:
+            for product in offer["products"]:
+                product["on_list"] = any(list_entry_covers(i, product["name"]) for i in open_items)
+        with self._lock:
+            return {
+                "on": self.promos_on, "checked": self.promos.get("checked") or None,
+                "sources": self.promos["sources"], "total": len(self.promos["offers"]),
+                "days": self.promo_days, "offers": matched, "folder_on": bool(self.folder),
+                "ready": bool((self.ah and self.ah.configured) or (self.lidl and self.lidl.configured) or self.folder),
+                "muted": [{"id": p, "name": self.store.product_name(p)} for p in self.promos["muted"]
+                          if self.store.product_name(p)],
+            }
+
+    def mute_promos(self, pid, muted):
+        with self._lock:
+            if pid not in self.state["products"]:
+                raise NotFound(pid)
+            if muted and pid not in self.promos["muted"]:
+                self.promos["muted"].append(pid)
+            if not muted and pid in self.promos["muted"]:
+                self.promos["muted"].remove(pid)
+            self._save_promos()
+
+    def unmatch_promo(self, offer_id, pid):
+        """This promotion is not for that product; also not when the same deal returns."""
+        with self._lock:
+            offer = next((o for o in self.promos["offers"] if o["id"] == offer_id), None)
+            if offer is None or pid not in self.promos["matches"].get(offer_id, []):
+                raise NotFound(offer_id)
+            self.promos["matches"][offer_id].remove(pid)
+            rejected = self.promos["rejected"].setdefault(offer["key"], [])
+            if pid not in rejected:
+                rejected.append(pid)
+            self._save_promos()
+
+    def _promos_merged(self, old, new):
+        """Product ``old`` became ``new``. Hold ``_lock``."""
+        if old == new:
+            return
+        for table in (self.promos["matches"], self.promos["rejected"]):
+            for pids in table.values():
+                if old in pids:
+                    pids.remove(old)
+                    if new not in pids:
+                        pids.append(new)
+        if old in self.promos["muted"]:
+            self.promos["muted"].remove(old)
+        self._save_promos()
+
     def insights(self):
         with self._lock:
             receipts = self.store.receipts()
@@ -972,6 +1258,15 @@ class Controller:
                                   product_id=alias.get("product"),
                                   confirmed=bool(alias.get("confirmed")), source=alias.get("source")))
             return dict(_receipt_summary(receipt), lines=lines, discounts=receipt.get("discounts") or [])
+
+
+def _empty_promos():
+    return {"checked": "", "offers": [], "sources": {}, "matches": {}, "asked": {}, "asked_products": [],
+            "notified": {}, "muted": [], "rejected": {}, "folders": {}}
+
+
+def _promo_source(offer):
+    return {"bonus": "ah", "personal": "ah", "coupon": "coupons"}.get(offer["source"], "folder")
 
 
 def _near(a, b):

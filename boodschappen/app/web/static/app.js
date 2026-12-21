@@ -54,6 +54,7 @@
   var busyTimer = null;
   function load() {
     if (view === "insights") { loadInsights(); }
+    if (view === "regulars" && productsMode === "promos") { loadPromos(); }
     return api("GET", "api/state").then(function (data) {
       state = data;
       render();
@@ -163,7 +164,7 @@
       '<div class="empty-row">' + (inCart.length ? "Alles ligt in je winkelwagen." : "Niets meer te kopen.") + "</div>";
     var cart = inCart.map(function (i) { return row(i, false); }).join("");
     var done = state.done.map(function (i) { return row(i, true); }).join("");
-    return notices(false) + summaryCard() + question() +
+    return notices(false) + summaryCard() + question() + promoTeaser() +
       '<form class="add-row" id="add-form">' +
       '<input id="add-input" type="text" autocomplete="off" list="product-names" placeholder="Iets toevoegen" aria-label="Iets toevoegen aan de lijst">' +
       '<datalist id="product-names">' + (state.product_names || []).map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join("") + "</datalist>" +
@@ -180,7 +181,7 @@
 
   // -- products: the overview, combining and fixing -----------------------
 
-  var productsMode = "regular";      // "regular" | "all"
+  var productsMode = "regular";      // "regular" | "promos" | "all"
   var allProducts = null;
   var productQuery = "";
   var productSort = "times";         // "times" | "name" | "last"
@@ -201,8 +202,123 @@
   function renderProductsTab() {
     var seg = '<div class="hs-segmented" role="group" aria-label="Weergave">' +
       '<button type="button" data-products-mode="regular" aria-pressed="' + (productsMode === "regular") + '">Vaak gekocht</button>' +
-      '<button type="button" data-products-mode="all" aria-pressed="' + (productsMode === "all") + '">Alle producten</button></div>';
-    return seg + (productsMode === "regular" ? renderRegulars() : renderAllProducts());
+      '<button type="button" data-products-mode="all" aria-pressed="' + (productsMode === "all") + '">Alle</button>' +
+      '<button type="button" data-products-mode="promos" aria-pressed="' + (productsMode === "promos") + '">Promo’s</button></div>';
+    return seg + (productsMode === "regular" ? renderRegulars() : productsMode === "promos" ? renderPromos() : renderAllProducts());
+  }
+
+  // -- promotions --------------------------------------------------------
+
+  var promos = null;
+  var SOURCES = { ah: "AH-bonus", coupons: "Lidl Plus-coupons", folder: "Lidl-folder" };
+
+  function loadPromos() {
+    return api("GET", "api/promos").then(function (d) { promos = d; render(); })
+      .catch(function (err) { toast(err.message); });
+  }
+  function dayLong(iso) { return iso ? day(iso) : ""; }
+  function validity(o) {
+    var now = new Date(), today = now.getFullYear() + "-" + ("0" + (now.getMonth() + 1)).slice(-2) + "-" + ("0" + now.getDate()).slice(-2);
+    if (o.start && o.start > today) { return "vanaf " + dayLong(o.start) + (o.end ? " t.e.m. " + dayLong(o.end) : ""); }
+    return o.end ? "t.e.m. " + dayLong(o.end) : "";
+  }
+  function activateIn(o) { return o.store === "Lidl" ? "Lidl Plus-app" : "AH-app"; }
+
+  function renderPromos() {
+    if (promos === null) { return '<div class="notice"><p>Laden…</p></div>'; }
+    if (!promos.on) {
+      return '<div class="notice"><h2>Promo’s zoeken staat uit</h2><p>Zet de optie “Promo’s zoeken” aan bij de opties van de add-on.</p></div>';
+    }
+    if (!promos.ready) {
+      return '<div class="notice"><h2>Nog geen winkel gekoppeld</h2><p>Koppel Albert Heijn of Lidl Plus bij Tickets. Daarna zoekt de add-on elke dag promo’s voor wat je geregeld koopt.</p></div>';
+    }
+    var busy = state.status.syncing;
+    var names = Object.keys(promos.sources);
+    var foot = names.map(function (n) {
+      return SOURCES[n] + ": <b>" + (promos.sources[n].ok ? promos.sources[n].count : "mislukt") + "</b>";
+    }).join(" · ");
+    var head = '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Promo’s voor jou</div>' +
+      '<div class="hs-figure"><span class="hs-figure-n">' + promos.offers.length + '</span><span class="hs-figure-label">van ' + promos.total + " promo’s</span></div></div>" +
+      '<button class="pill-button is-quiet" type="button" data-promos-search' + (busy ? " disabled" : "") + ">" + (busy ? "Bezig…" : "Nu zoeken") + "</button></div>" +
+      '<div class="hs-summary-foot">' + (foot ? foot + "<br>" : "") + "Voor wat je de laatste " + promos.days + " dagen minstens twee keer kocht." +
+      (promos.checked ? " Gezocht " + esc(day(promos.checked)) + " " + esc(promos.checked.slice(11, 16)) + "." : "") + "</div></section>";
+    if (busy && state.status.task) {
+      head += '<div class="notice"><div class="task-head"><span class="spinner" aria-hidden="true"></span><h2>' + esc(state.status.task.name) + "</h2>" +
+        (state.status.task.total ? '<span class="task-count">' + (state.status.task.done || 0) + "/" + state.status.task.total + "</span>" : "") + "</div></div>";
+    }
+    names.forEach(function (n) {
+      if (!promos.sources[n].ok) {
+        head += '<div class="notice is-warning"><h2>' + SOURCES[n] + " lukte niet</h2><p>" + esc(promos.sources[n].error) + "</p></div>";
+      }
+    });
+    var body = "";
+    if (!promos.offers.length) {
+      body = '<div class="notice"><p>' + (promos.checked ? "Nu geen promo’s voor wat je geregeld koopt." : "Er is nog niet gezocht. Dat gebeurt elke dag vanaf 9 uur, of tik op Nu zoeken.") + "</p></div>";
+    }
+    ["Albert Heijn", "Lidl"].forEach(function (store) {
+      var rows = promos.offers.filter(function (o) { return o.store === store; });
+      if (!rows.length) { return; }
+      rows.sort(function (a, b) { return a.products[0].name.localeCompare(b.products[0].name) || a.title.localeCompare(b.title); });
+      body += '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>' + esc(store) + "</span><span>" + rows.length + '</span></div><div class="hs-group">' +
+        rows.map(promoRow).join("") + "</div></div>";
+    });
+    var muted = promos.muted.length ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Geen promo’s voor</span></div><div class="hs-group">' +
+      promos.muted.map(function (p) {
+        return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(p.name) + '</span></span><button class="text-button" type="button" data-promo-unmute="' + esc(p.id) + '">Weer tonen</button></div>';
+      }).join("") + "</div></div>" : "";
+    return head + body + muted;
+  }
+
+  function promoRow(o) {
+    var names = o.products.map(function (p) { return p.name; }).join(", ");
+    var value = o.deal || (o.price != null ? euro(o.price) : "");
+    var add = "";
+    if (o.products.length === 1) {
+      var p = o.products[0];
+      add = p.on_list ? '<span class="hs-round" aria-label="Staat al op de lijst" title="Staat al op de lijst">' + TICK + "</span>"
+        : '<button class="hs-round" type="button" data-add-product="' + esc(p.id) + '" aria-label="' + esc(p.name) + ' op de lijst zetten">' + PLUS + "</button>";
+    }
+    return '<div class="hs-row promo-row"><button class="row-button" type="button" data-promo="' + esc(o.id) + '">' +
+      '<span class="hs-row-main"><span class="hs-row-name">' + esc(names) + "</span>" +
+      '<span class="promo-title">' + esc(o.title) + "</span>" +
+      '<span class="promo-deal">' + (value ? '<span class="saving">' + esc(value) + "</span>" : "") +
+      '<span class="promo-when">' + esc(validity(o)) + (o.activate ? " · eerst activeren" : "") + "</span></span></span>" +
+      (add ? "" : CHEVRON) + "</button>" + add + "</div>";
+  }
+
+  function openPromo(id) {
+    var o = (promos.offers || []).filter(function (x) { return x.id === id; })[0];
+    if (!o) { closeSheet(); return; }
+    sheet = { mode: "promo", raw: null, pid: null, name: o.title, query: "", offer: id };
+    var facts = [];
+    if (o.deal) { facts.push(["Actie", o.deal]); }
+    if (o.price != null) { facts.push(["Promoprijs", euro(o.price)]); }
+    if (validity(o)) { facts.push(["Geldig", validity(o)]); }
+    if (o.detail) { facts.push(["Info", o.detail]); }
+    openSheet('<div class="sheet-head"><div><div class="hs-eyebrow">' + esc(o.store) + " · " +
+      ({ bonus: "Bonus", personal: "Persoonlijke bonus", coupon: "Coupon", folder: "Folder" }[o.source] || "") + "</div>" +
+      '<h2 id="sheet-title" class="sheet-title">' + esc(o.title) + "</h2></div>" +
+      '<button class="hs-round" type="button" data-close-sheet aria-label="Sluiten">' + CROSS + "</button></div>" +
+      '<dl class="share-facts">' + facts.map(function (f) { return "<dt>" + f[0] + "</dt><dd>" + esc(f[1]) + "</dd>"; }).join("") + "</dl>" +
+      (o.activate ? '<p class="sheet-note">Activeer deze eerst zelf in de ' + activateIn(o) + ". De add-on doet dat niet.</p>" : "") +
+      o.products.map(function (p) {
+        return '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Voor ' + esc(p.name) + '</span></div><div class="sheet-actions">' +
+          (p.on_list ? '<span class="sheet-note">Staat al op de lijst</span>' : '<button class="pill-button" type="button" data-add-product="' + esc(p.id) + '">Op de lijst</button>') +
+          '<span class="button-row"><button class="text-button" type="button" data-promo-wrong="' + esc(p.id) + '">Hoort niet bij elkaar</button>' +
+          '<button class="text-button" type="button" data-promo-mute="' + esc(p.id) + '">Geen promo’s hiervoor</button></span></div></div>';
+      }).join(""));
+  }
+
+  function promoAct(path, body, text) {
+    api("POST", path, body).then(function (d) { promos = d; closeSheet(); load(); toast(text); })
+      .catch(function (err) { toast(err.message); });
+  }
+
+  function promoTeaser() {
+    var n = state.summary.promos;
+    if (!n) { return ""; }
+    return '<div class="hs-group"><div class="hs-row"><button class="row-button" type="button" data-open-promos><span class="hs-row-main"><span class="hs-row-name">' +
+      (n === 1 ? "1 promo voor jou" : n + " promo’s voor jou") + '</span><span class="hs-row-sub">Op wat je geregeld koopt</span></span>' + CHEVRON + "</button></div></div>";
   }
 
   function productMatches(p, q) {
@@ -611,6 +727,7 @@
       view = el.getAttribute("data-view");
       if (view === "insights") { loadInsights(); }
       if (view === "regulars" && productsMode === "all") { loadProducts(); }
+      if (view === "regulars" && productsMode === "promos") { loadPromos(); }
       render();
       window.scrollTo(0, 0);
     } else if (el.hasAttribute("data-cart")) {
@@ -630,7 +747,27 @@
         .then(function () { toast(yes ? "Onthouden" : "Teruggezet op de lijst"); });
     } else if (el.hasAttribute("data-add-product")) {
       act(api("POST", "api/items", { product_id: el.getAttribute("data-add-product") }))
-        .then(function () { toast("Op de lijst gezet"); });
+        .then(function () {
+          toast("Op de lijst gezet");
+          if (productsMode === "promos" && view === "regulars") {
+            loadPromos().then(function () { if (sheet && sheet.mode === "promo") { openPromo(sheet.offer); } });
+          }
+        });
+    } else if (el.hasAttribute("data-open-promos")) {
+      view = "regulars"; productsMode = "promos";
+      loadPromos(); render(); window.scrollTo(0, 0);
+    } else if (el.hasAttribute("data-promo")) {
+      openPromo(el.getAttribute("data-promo"));
+    } else if (el.hasAttribute("data-promo-wrong")) {
+      promoAct("api/promos/unmatch", { offer_id: sheet.offer, product_id: el.getAttribute("data-promo-wrong") }, "Onthouden");
+    } else if (el.hasAttribute("data-promo-mute")) {
+      promoAct("api/promos/mute", { product_id: el.getAttribute("data-promo-mute"), muted: true }, "Geen promo’s meer hiervoor");
+    } else if (el.hasAttribute("data-promo-unmute")) {
+      promoAct("api/promos/mute", { product_id: el.getAttribute("data-promo-unmute"), muted: false }, "Promo’s staan weer aan");
+    } else if (el.hasAttribute("data-promos-search")) {
+      el.disabled = true;
+      api("POST", "api/promos/search").then(function () { toast("Promo’s zoeken…"); setTimeout(load, 1000); })
+        .catch(function (err) { toast(err.message); load(); });
     } else if (el.hasAttribute("data-ticket")) {
       var id = el.getAttribute("data-ticket");
       openTicket = openTicket === id ? null : id;
@@ -664,6 +801,7 @@
       productsMode = el.getAttribute("data-products-mode");
       selecting = false; selected = {};
       if (productsMode === "all") { loadProducts(); }
+      if (productsMode === "promos") { loadPromos(); }
       render();
     } else if (el.hasAttribute("data-product-sort")) {
       productSort = el.getAttribute("data-product-sort");

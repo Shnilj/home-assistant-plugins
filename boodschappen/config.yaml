@@ -1,5 +1,5 @@
 name: Boodschappen
-version: "0.10.1"
+version: "0.11.0"
 slug: boodschappen
 description: >-
   Reads your receipts (Lidl Plus, or any receipt you share from your phone),
@@ -43,6 +43,10 @@ options:
   claude_model: claude-haiku-5-5
   poll_minutes: 60
   checkoff_days: 2
+  promos: true
+  promo_days: 60
+  lidl_folder: false
+  lidl_folder_url: ""
   upload_key: ""
   keep_images: false
 schema:
@@ -58,5 +62,9 @@ schema:
   claude_model: str
   poll_minutes: int(15,1440)
   checkoff_days: int(0,14)
+  promos: bool
+  promo_days: int(14,365)
+  lidl_folder: bool
+  lidl_folder_url: str?
   upload_key: password?
   keep_images: bool

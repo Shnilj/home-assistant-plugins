@@ -62,6 +62,27 @@ Rules:
 - Numbers use a decimal point. "total" is the amount to pay (Te betalen / Totaal), before payment methods.
 - If something is unreadable, give your best reading rather than skipping the line."""
 
+MATCH_PROMPT = """You find supermarket promotions that matter to one Belgian household.
+
+Products this household buys (number, name, and how they appeared on receipts):
+{products}
+
+Promotions (number, store, what it is, deal):
+{offers}
+
+Say which promotions are for a product the household buys. A promotion matches when a person who buys that product would plausibly buy what is on offer: the same kind of product, also from another brand or in another size. A promotion on a whole range ("Alle Danone") matches a product that is normally in that range.
+Do not match on a shared word alone: "melk" is not "melkchocolade", "havermelk" is not "halfvolle melk", "kipfilet" (meat) is not "kipfilet" crisps. When unsure, leave it out.
+
+Answer with only a JSON array of objects {{"offer": <promotion number>, "product": <product number>}}, one per matching pair. No matches: []."""
+
+FOLDER_PROMPT = """These are pages of a weekly Lidl folder.
+
+List every promotion on food, drinks and everyday household consumables (cleaning, paper, personal care, pet food). Skip tools, clothing, toys, furniture, plants, electronics, recipes and general advertising.
+
+Answer with only a JSON array, one object per promotion:
+{"title": "brand and product as printed", "size": "pack size as printed or empty", "deal": "the discount as printed, e.g. -25%, 1+1 gratis, or empty", "price": 1.49, "note": "conditions as printed, e.g. met Lidl Plus, or valid days, or empty"}
+"price" is the promotional price as a number, or null when it is not printed. Do not invent anything. No promotions on these pages: []."""
+
 MEDIA_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"}
 MAX_BYTES = 5 * 1024 * 1024
 
@@ -211,6 +232,48 @@ class Claude:
             "currency": "EUR",
             "lines": lines,
         }
+
+    def match_promos(self, offers, products):
+        """[(offer id, product id)] pairs. ``products``: [{id, name, texts}]."""
+        if not offers or not products:
+            return []
+        prompt = MATCH_PROMPT.format(
+            products="\n".join("%d. %s (%s)" % (n, p["name"], "; ".join(p.get("texts") or []))
+                               for n, p in enumerate(products, 1)),
+            offers="\n".join("%d. [%s] %s — %s%s" % (
+                n, o["store"], o["title"], o["deal"] or "promo", " (%s)" % o["detail"] if o["detail"] else "")
+                for n, o in enumerate(offers, 1)),
+        )
+        text = self._ask(prompt, 6000, "%d promo's koppelen" % len(offers))
+        if self.last_stop == "max_tokens" and len(offers) > 1:
+            half = len(offers) // 2
+            return self.match_promos(offers[:half], products) + self.match_promos(offers[half:], products)
+        out = []
+        for item in _json_array(text):
+            try:
+                o, p = int(item.get("offer")), int(item.get("product"))
+            except (TypeError, ValueError):
+                continue
+            if 1 <= o <= len(offers) and 1 <= p <= len(products):
+                pair = (offers[o - 1]["id"], products[p - 1]["id"])
+                if pair not in out:
+                    out.append(pair)
+        return out
+
+    def read_folder_pages(self, images):
+        """[(bytes, media type)] of folder pages -> [{title, size, deal, price, note}]."""
+        content = [{"type": "image", "source": {"type": "base64", "media_type": kind,
+                                                  "data": base64.b64encode(data).decode()}} for data, kind in images]
+        content.append({"type": "text", "text": FOLDER_PROMPT})
+        text = self._ask(content, 8000, "%d folderpagina's lezen" % len(images))
+        if self.last_stop == "max_tokens" and len(images) > 1:
+            half = len(images) // 2
+            return self.read_folder_pages(images[:half]) + self.read_folder_pages(images[half:])
+        return [{
+            "title": str(i.get("title") or "").strip(), "size": str(i.get("size") or "").strip(),
+            "deal": str(i.get("deal") or "").strip(), "price": _number(i.get("price")) or None,
+            "note": str(i.get("note") or "").strip(),
+        } for i in _json_array(text) if i.get("title")]
 
     def map_lines(self, lines, products, open_items, store="Lidl"):
         """[{line, product, list_entry, confidence}] for ``lines``."""
