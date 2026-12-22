@@ -296,6 +296,15 @@ def test_lidl_auth_error_is_reported(tmp_path):
     assert ctl.status["lidl"] == "auth"
 
 
+def test_suggestions_have_the_most_bought_first(tmp_path):
+    claude = FakeClaude({"A": ("Appels", None, 0.9), "M": ("Melk", None, 0.9), "O": ("Oud", None, 0.9)})
+    old = [ticket("O%d" % n, "2024-01-0%dT10:00:00" % n, ["O"]) for n in (3, 2, 1)]
+    ctl, *_ = make(tmp_path, [ticket("T2", "2026-12-19T10:00:00", ["A", "M"]),
+                              ticket("T1", "2026-12-12T10:00:00", ["M"])] + old, [], claude)
+    ctl.sync()
+    assert ctl.view()["product_names"] == ["Melk", "Appels", "Oud"]
+
+
 def test_regulars_drop_what_is_no_longer_bought():
     today = date(2026, 12, 22)
 

@@ -197,3 +197,7 @@ input[type="search"]::-webkit-search-cancel-button { filter: grayscale(1) bright
 .promo-deal { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: baseline; margin-top: 2px; }
 .promo-deal .saving { white-space: normal; }
 .promo-when { font-size: 12px; line-height: 18px; color: var(--ink-muted); }
+
+/* suggestions under the add field */
+#add-form { scroll-margin-top: 12px; }
+#add-suggest .row-button svg { color: var(--ink-muted); flex: none; }

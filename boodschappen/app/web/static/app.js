@@ -167,10 +167,10 @@
     var done = state.done.map(function (i) { return row(i, true); }).join("");
     return notices(false) + summaryCard() + question() + promoTeaser() +
       '<form class="add-row" id="add-form">' +
-      '<input id="add-input" type="text" autocomplete="off" list="product-names" placeholder="Iets toevoegen" aria-label="Iets toevoegen aan de lijst">' +
-      '<datalist id="product-names">' + (state.product_names || []).map(function (n) { return '<option value="' + esc(n) + '"></option>'; }).join("") + "</datalist>" +
+      '<input id="add-input" type="text" autocomplete="off" role="combobox" aria-controls="add-suggest" aria-expanded="false" placeholder="Iets toevoegen" aria-label="Iets toevoegen aan de lijst">' +
       '<button class="hs-round is-accent" type="submit" aria-label="Toevoegen">' + PLUS + "</button>" +
       '<button class="hs-round" type="button" data-pick-receipt aria-label="Ticket toevoegen (foto of PDF)" title="Ticket toevoegen">' + RECEIPT + "</button></form>" +
+      '<div id="add-suggest" hidden></div>' +
       '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Te kopen</span><span>' + toBuy.length + "</span></div>" +
       '<div class="hs-group">' + open + "</div></div>" +
       (cart ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>In je winkelwagen</span>' +
@@ -179,6 +179,45 @@
       (done ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Gekocht</span><span>Tik ✓ om terug te zetten</span></div><div class="hs-group">' + done + "</div></div>" : "") +
       '<p class="list-hint">Links: in je winkelwagen. Rechts: gekocht. Een ticket vinkt rechts vanzelf af.</p>';
   }
+
+  // Suggestions under the add field: a handful, the closest and most bought first.
+  var MAX_SUGGESTIONS = 5;
+  function suggestions(text) {
+    var q = plain(text).trim();
+    if (!q) { return []; }
+    var ranked = [[], [], []];
+    (state.product_names || []).forEach(function (name) {
+      var n = plain(name), at = n.indexOf(q);
+      if (at === -1) { return; }
+      ranked[at === 0 ? 0 : /[^a-z0-9]/.test(n.charAt(at - 1)) ? 1 : 2].push(name);
+    });
+    return ranked[0].concat(ranked[1], ranked[2]).slice(0, MAX_SUGGESTIONS);
+  }
+  function paintSuggestions() {
+    var field = document.getElementById("add-input"), box = document.getElementById("add-suggest");
+    if (!field || !box) { return; }
+    var names = suggestions(field.value);
+    var listed = state.open.map(function (i) { return plain(i.summary); });
+    box.hidden = !names.length;
+    field.setAttribute("aria-expanded", String(names.length > 0));
+    box.innerHTML = names.length ? '<div class="hs-group">' + names.map(function (name) {
+      if (listed.indexOf(plain(name)) !== -1) {
+        return '<div class="hs-row"><span class="hs-row-main"><span class="hs-row-name">' + esc(name) + '</span><span class="hs-row-sub">Staat al op de lijst</span></span></div>';
+      }
+      return '<div class="hs-row"><button class="row-button" type="button" data-suggest="' + esc(name) + '"><span class="hs-row-main"><span class="hs-row-name">' + esc(name) + "</span></span>" + PLUS + "</button></div>";
+    }).join("") + "</div>" : "";
+  }
+  document.addEventListener("input", function (event) {
+    if (event.target.id === "add-input") { paintSuggestions(); }
+  });
+  // On a phone the keyboard covers half the page: bring the field to the top.
+  document.addEventListener("focusin", function (event) {
+    if (event.target.id !== "add-input" || restoring || !window.matchMedia("(pointer: coarse)").matches) { return; }
+    setTimeout(function () {
+      var form = document.getElementById("add-form");
+      if (form) { form.scrollIntoView({ block: "start" }); }
+    }, 300);
+  });
 
   // -- products: the overview, combining and fixing -----------------------
 
@@ -764,8 +803,27 @@
       (log ? '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Wat er gebeurde</span><span></span></div><div class="hs-group">' + log + "</div></div>" : "") + "</div>";
   }
 
+  var restoring = false;
   function render() {
     if (!state) { return; }
+    // Redrawing must not take away what someone is typing.
+    var typing = document.activeElement;
+    var kept = typing && typing.id && typing.matches("#main input") ? { id: typing.id, value: typing.value, at: typing.selectionStart } : null;
+    var draft = document.getElementById("add-input");
+    draft = draft ? draft.value : "";
+    paint();
+    document.getElementById("add-input").value = draft;
+    paintSuggestions();
+    var field = kept && document.getElementById(kept.id);
+    if (field) {
+      restoring = true;
+      field.value = kept.value;
+      field.focus({ preventScroll: true });
+      field.setSelectionRange(kept.at, kept.at);
+      restoring = false;
+    }
+  }
+  function paint() {
     document.getElementById("view-list").innerHTML = renderList();
     document.getElementById("view-regulars").innerHTML = renderProductsTab();
     paintSelectBar();
@@ -827,6 +885,12 @@
     } else if (el.hasAttribute("data-promo-store")) {
       promoStore = el.getAttribute("data-promo-store");
       render();
+    } else if (el.hasAttribute("data-suggest")) {
+      var addField = document.getElementById("add-input");
+      addField.value = "";
+      paintSuggestions();
+      addField.focus({ preventScroll: true });
+      act(api("POST", "api/items", { summary: el.getAttribute("data-suggest") }));
     } else if (el.hasAttribute("data-open-promos")) {
       view = "regulars"; productsMode = "promos"; promoFilter = "mine";
       loadPromos(); render(); window.scrollTo(0, 0);
@@ -1012,6 +1076,7 @@
     var text = input.value.trim();
     if (!text) { return; }
     input.value = "";
+    paintSuggestions();
     act(api("POST", "api/items", { summary: text }));
   });
 

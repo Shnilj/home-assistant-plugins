@@ -24,6 +24,7 @@ import threading
 import time
 import unicodedata
 from difflib import SequenceMatcher
+from collections import Counter
 from datetime import datetime, timedelta
 
 from . import frequency, insights
@@ -912,7 +913,10 @@ class Controller:
         with self._lock:
             items = self._items_or_none()
             receipts = self.store.receipts()
-            regulars = frequency.regulars(self.store.purchases(receipts), today=self.clock().date())
+            purchases = self.store.purchases(receipts)
+            regulars = frequency.regulars(purchases, today=self.clock().date())
+            last_year = (self.clock().date() - timedelta(days=365)).isoformat()
+            bought = Counter(r["product_id"] for r in purchases if str(r["date"]) >= last_year)
             open_items = [i for i in items or [] if i["status"] == "needs_action"]
             if items is not None:
                 open_uids = {i["uid"] for i in open_items}
@@ -951,7 +955,9 @@ class Controller:
                 "open": open_items,
                 "done": done,
                 "regulars": regulars[:60],
-                "product_names": sorted((p["name"] for p in self.state["products"].values()), key=str.lower),
+                "product_names": [  # most bought first: the order of the suggestions
+                    p["name"] for pid, p in sorted(self.state["products"].items(),
+                                                   key=lambda e: (-bought[e[0]], e[1]["name"].lower()))],
                 "receipts": [_receipt_summary(r) for r in reversed(receipts[-25:])],
                 "status": dict(
                     self.status,

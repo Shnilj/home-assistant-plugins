@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.2 — 2026-12-22
+
+- Adding to the list shows at most five suggestions of our own, most bought
+  first, instead of the browser's endless list. One tap adds it. On a phone
+  the field moves to the top, clear of the keyboard.
+- A refresh of the page no longer clears what you are typing.
+
 ## 0.12.1 — 2026-12-22
 
 - *Vaak gekocht* no longer lists products you stopped buying. Only the last
