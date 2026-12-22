@@ -4,7 +4,7 @@ import io
 import json
 import os
 import sys
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 import pytest
 
@@ -294,6 +294,21 @@ def test_lidl_auth_error_is_reported(tmp_path):
     ctl = Controller(store, lidl=Refusing([]), ha=FakeHA([]), clock=lambda: NOW)
     assert ctl.sync()["error"] == "geweigerd"
     assert ctl.status["lidl"] == "auth"
+
+
+def test_regulars_drop_what_is_no_longer_bought():
+    today = date(2026, 12, 22)
+
+    def bought(pid, *ago):
+        return [{"product_id": pid, "product": pid, "date": (today - timedelta(days=n)).isoformat()} for n in ago]
+
+    rows = (bought("sushi", 1596, 1604, 1612, 1620) + bought("gestopt", 100, 108, 116, 124)
+            + bought("vakantie", 50, 58, 66) + bought("zelden", 200, 290, 360)
+            + bought("vroeger wekelijks", 10, 40, 70, *range(700, 800, 7)))
+    out = {r["product_id"]: r for r in frequency.regulars(rows, today=today)}
+    assert set(out) == {"vakantie", "zelden", "vroeger wekelijks"}
+    assert out["vroeger wekelijks"]["interval"] == 30  # the habit of now, not of two years ago
+    assert out["vroeger wekelijks"]["times"] == 3
 
 
 def test_view_and_regulars(tmp_path):

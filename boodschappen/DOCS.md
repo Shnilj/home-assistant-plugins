@@ -21,6 +21,8 @@ Your receipts tick off the shopping list. They get in two ways:
 4. **It learns what you buy regularly.** Anything bought on three or more
    different days shows under *Vaak gekocht*, with how long it has been
    compared with how often you usually buy it. One tap puts it on the list.
+   Only the last year counts, and what you stopped buying drops off (after three
+   times its usual gap, and at least 60 days).
 
 Only tickets from the last `checkoff_days` days (default 2) tick anything off.
 On the first run it imports up to 60 older tickets as history, without ticking

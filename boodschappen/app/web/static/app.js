@@ -25,7 +25,8 @@
     if (!iso) { return ""; }
     var d = new Date(String(iso).slice(0, 10) + "T12:00:00");
     if (isNaN(d)) { return iso; }
-    return DAYS[d.getDay()] + " " + d.getDate() + " " + MONTHS[d.getMonth()];
+    var year = d.getFullYear() === new Date().getFullYear() ? "" : " " + d.getFullYear();
+    return DAYS[d.getDay()] + " " + d.getDate() + " " + MONTHS[d.getMonth()] + year;
   }
   function euro(n) { return "€ " + Number(n || 0).toFixed(2).replace(".", ","); }
 
@@ -536,7 +537,7 @@
   function renderRegulars() {
     var regs = state.regulars;
     if (!regs.length) {
-      return '<div class="notice"><h2>Nog te weinig tickets</h2><p>Iets komt hier zodra het op minstens drie verschillende dagen op een ticket stond. Zo zie je wat je geregeld koopt, en of het weer tijd is.</p></div>';
+      return '<div class="notice"><h2>Nog te weinig tickets</h2><p>Iets komt hier zodra het op minstens drie verschillende dagen op een ticket stond. Zo zie je wat je geregeld koopt, en of het weer tijd is. Enkel het laatste jaar telt mee.</p></div>';
     }
     var due = regs.filter(function (r) { return r.ratio >= 1; });
     function line(r) {
@@ -552,7 +553,7 @@
     }
     return '<section class="hs-summary"><div class="hs-summary-top"><div><div class="hs-eyebrow">Vaak gekocht</div>' +
       '<div class="hs-figure"><span class="hs-figure-n">' + due.length + '</span><span class="hs-figure-label">is weer tijd</span></div></div></div>' +
-      '<div class="hs-summary-foot">De balk toont hoe lang het geleden is, gemeten aan hoe vaak je het gewoonlijk koopt. Oranje: meer dan gewoonlijk.</div></section>' +
+      '<div class="hs-summary-foot">De balk toont hoe lang het geleden is, gemeten aan hoe vaak je het gewoonlijk koopt. Oranje: meer dan gewoonlijk. Wat je al lang niet meer kocht, valt weg.</div></section>' +
       '<div class="hs-section"><div class="hs-section-head hs-eyebrow"><span>Producten</span><span>Dagen / gewoonlijk</span></div>' +
       '<div class="hs-group">' + regs.map(line).join("") + "</div></div>";
   }

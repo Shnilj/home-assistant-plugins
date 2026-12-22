@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.1 — 2026-12-22
+
+- *Vaak gekocht* no longer lists products you stopped buying. Only the last
+  year counts, and a product drops off after three times its usual gap without
+  a purchase, with a minimum of 60 days. Old products also pushed current ones
+  off the list.
+- Dates from another year now show the year.
+
 ## 0.12.0 — 2026-12-22
 
 **All promotions in one list.** *Producten → Promo's* has a filter: *Vaak

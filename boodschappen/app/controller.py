@@ -950,7 +950,7 @@ class Controller:
                 "questions": len(questions),
                 "open": open_items,
                 "done": done,
-                "regulars": regulars[:30],
+                "regulars": regulars[:60],
                 "product_names": sorted((p["name"] for p in self.state["products"].values()), key=str.lower),
                 "receipts": [_receipt_summary(r) for r in reversed(receipts[-25:])],
                 "status": dict(
